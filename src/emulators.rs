@@ -523,6 +523,14 @@ fn spawn_emulator(name: &str) -> Result<(), String> {
     }
     let child = Command::new(&emulator)
         .args(&args)
+        // 37.3.10 defaults host Vulkan to the new KosmicKrisp ICD (Mesa
+        // Vulkan-on-Metal) on macOS 26+, which corrupts texture uploads on
+        // M5 — magenta missing-texture blocks that grow frame over frame in
+        // heavy 3D scenes (island). The legacy ANDROID_EMU_VK_ICD is ignored
+        // by the new selection path; only ANDROID_EMU_VK_SELECT_ICD reaches
+        // "Setting ICD from envvar". Pin the proven MoltenVK ICD for every
+        // AVD (what all of them ran before 37.3.10) until upstream fixes it.
+        .env("ANDROID_EMU_VK_SELECT_ICD", "moltenvk")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())

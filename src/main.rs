@@ -192,7 +192,15 @@ fn main() -> Result<()> {
 
     info!("Starting Webview...");
     let builder = tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![save_as, emu_list, emu_start, emu_stop, cleanup_get, cleanup_set])
+        .invoke_handler(tauri::generate_handler![
+            save_as,
+            emu_list,
+            emu_start,
+            emu_stop,
+            emu_switch_mode,
+            cleanup_get,
+            cleanup_set
+        ])
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
@@ -446,6 +454,32 @@ fn main() -> Result<()> {
                         if let Some(handles) = &menu_handles {
                             if let Err(e) = handles.apply_labels(&labels, &updated) {
                                 warn!("settings menu emulator tier re-check failed: {e}");
+                            }
+                        }
+                    }
+                    "settings-emu-headless" => {
+                        let updated =
+                            crate::shell_menu::handle_emu_headless_click(&menu_shell_settings);
+                        let labels = crate::menu_model::shell_menu_labels(
+                            &updated
+                                .resolved_language(crate::deploy_config::language().as_deref()),
+                        );
+                        if let Some(handles) = &menu_handles {
+                            if let Err(e) = handles.apply_labels(&labels, &updated) {
+                                warn!("settings menu emulator headless re-check failed: {e}");
+                            }
+                        }
+                    }
+                    "settings-emu-quick-switch" => {
+                        let updated =
+                            crate::shell_menu::handle_emu_quick_switch_click(&menu_shell_settings);
+                        let labels = crate::menu_model::shell_menu_labels(
+                            &updated
+                                .resolved_language(crate::deploy_config::language().as_deref()),
+                        );
+                        if let Some(handles) = &menu_handles {
+                            if let Err(e) = handles.apply_labels(&labels, &updated) {
+                                warn!("settings menu emulator quick-switch re-check failed: {e}");
                             }
                         }
                     }
@@ -762,8 +796,8 @@ async fn emu_list() -> Result<emulators::FleetStatus, String> {
 }
 
 #[tauri::command]
-async fn emu_start(name: String) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || emulators::manual_start(&name))
+async fn emu_start(name: String, headless: Option<bool>) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || emulators::manual_start(&name, headless))
         .await
         .map_err(|e| format!("task-join-failed: {e}"))?
 }
@@ -771,6 +805,13 @@ async fn emu_start(name: String) -> Result<(), String> {
 #[tauri::command]
 async fn emu_stop(name: String) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || emulators::manual_stop(&name))
+        .await
+        .map_err(|e| format!("task-join-failed: {e}"))?
+}
+
+#[tauri::command]
+async fn emu_switch_mode(name: String, headless: bool) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || emulators::manual_switch_mode(&name, headless))
         .await
         .map_err(|e| format!("task-join-failed: {e}"))?
 }

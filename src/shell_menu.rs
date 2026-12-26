@@ -314,6 +314,38 @@ pub fn handle_emu_tier_click(settings: &Arc<Mutex<ShellSettings>>, id: &str) -> 
     updated
 }
 
+/// Apply a `settings-emu-headless` click: flip + persist `emulator_headless`
+/// (default launch mode when callers omit an explicit choice).
+pub fn handle_emu_headless_click(settings: &Arc<Mutex<ShellSettings>>) -> ShellSettings {
+    let updated = {
+        let mut guard = settings.lock().unwrap();
+        guard.emulator_headless = !guard.emulator_headless;
+        guard.clone()
+    };
+    if let Err(e) = updated.save() {
+        warn!(
+            "failed to persist shell settings: {e}; emulator headless default applies for this session only"
+        );
+    }
+    updated
+}
+
+/// Apply a `settings-emu-quick-switch` click: flip + persist
+/// `emulator_quick_switch` (allow running windowed↔headless restart switch).
+pub fn handle_emu_quick_switch_click(settings: &Arc<Mutex<ShellSettings>>) -> ShellSettings {
+    let updated = {
+        let mut guard = settings.lock().unwrap();
+        guard.emulator_quick_switch = !guard.emulator_quick_switch;
+        guard.clone()
+    };
+    if let Err(e) = updated.save() {
+        warn!(
+            "failed to persist shell settings: {e}; emulator quick-switch applies for this session only"
+        );
+    }
+    updated
+}
+
 /// Pure: the menu id of the language item that must render CHECKED for the
 /// given setting — None → `settings-lang-follow`, each known lang → its own
 /// id, an unknown lang → follow (defensive: an unlisted language cannot be
@@ -575,6 +607,8 @@ pub struct SettingsMenuHandles {
     notify_emu: CheckMenuItem<Wry>,
     emu_control: Submenu<Wry>,
     emu_tier_items: Vec<CheckMenuItem<Wry>>,
+    emu_default_headless: CheckMenuItem<Wry>,
+    emu_quick_switch: CheckMenuItem<Wry>,
 }
 
 impl SettingsMenuHandles {
@@ -637,6 +671,14 @@ impl SettingsMenuHandles {
             item.set_text(tier_names[i].clone())?;
             item.set_checked(EMULATOR_TIER_ITEM_IDS[i] == checked_tier)?;
         }
+        self.emu_default_headless
+            .set_text(labels.emu_default_headless.clone())?;
+        self.emu_default_headless
+            .set_checked(settings.emulator_headless)?;
+        self.emu_quick_switch
+            .set_text(labels.emu_quick_switch.clone())?;
+        self.emu_quick_switch
+            .set_checked(settings.emulator_quick_switch)?;
         Ok(())
     }
 
@@ -678,6 +720,8 @@ pub fn build_settings_menu(
         notify_task_complete,
         notify_emulator,
         emulator_control,
+        emulator_headless,
+        emulator_quick_switch,
     ) = {
         let guard = settings.lock().unwrap();
         (
@@ -691,6 +735,8 @@ pub fn build_settings_menu(
             guard.notify_task_complete,
             guard.notify_emulator,
             guard.emulator_control,
+            guard.emulator_headless,
+            guard.emulator_quick_switch,
         )
     };
     let checked_id = checked_language_id(&language);
@@ -841,16 +887,36 @@ pub fn build_settings_menu(
             None::<&str>,
         )?);
     }
-    let emu_tier_refs: Vec<&dyn IsMenuItem<Wry>> = emu_tier_items
+    let sep_after_emu_tier = PredefinedMenuItem::separator(app)?;
+    let emu_default_headless = CheckMenuItem::with_id(
+        app,
+        "settings-emu-headless",
+        labels.emu_default_headless.clone(),
+        true,
+        emulator_headless,
+        None::<&str>,
+    )?;
+    let emu_quick_switch = CheckMenuItem::with_id(
+        app,
+        "settings-emu-quick-switch",
+        labels.emu_quick_switch.clone(),
+        true,
+        emulator_quick_switch,
+        None::<&str>,
+    )?;
+    let mut emu_control_refs: Vec<&dyn IsMenuItem<Wry>> = emu_tier_items
         .iter()
         .map(|i| i as &dyn IsMenuItem<Wry>)
         .collect();
+    emu_control_refs.push(&sep_after_emu_tier);
+    emu_control_refs.push(&emu_default_headless);
+    emu_control_refs.push(&emu_quick_switch);
     let emu_control_submenu = Submenu::with_id_and_items(
         app,
         "settings-emu-control",
         labels.emu_control.clone(),
         true,
-        &emu_tier_refs,
+        &emu_control_refs,
     )?;
 
     let items: Vec<&dyn IsMenuItem<Wry>> = vec![
@@ -909,6 +975,8 @@ pub fn build_settings_menu(
         notify_emu,
         emu_control: emu_control_submenu,
         emu_tier_items,
+        emu_default_headless,
+        emu_quick_switch,
     })
 }
 
@@ -1028,6 +1096,42 @@ mod tests {
         let updated = handle_destroy_webview_click(&settings);
         assert!(!updated.destroy_webview_on_hide);
         assert!(!crate::shell_settings::load().destroy_webview_on_hide);
+
+        drop(restore);
+    }
+
+    #[test]
+    fn handle_emu_mode_toggles_flip_and_persist() {
+        let _serial = SETTINGS_FILE_LOCK.lock().unwrap();
+        struct Restore {
+            path: std::path::PathBuf,
+            original: Option<String>,
+        }
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                match &self.original {
+                    Some(content) => {
+                        let _ = std::fs::write(&self.path, content);
+                    }
+                    None => {
+                        let _ = std::fs::remove_file(&self.path);
+                    }
+                }
+            }
+        }
+        let restore = Restore {
+            path: crate::shell_settings::settings_path(),
+            original: std::fs::read_to_string(crate::shell_settings::settings_path()).ok(),
+        };
+
+        let settings = Arc::new(Mutex::new(ShellSettings::default()));
+        let updated = handle_emu_headless_click(&settings);
+        assert!(updated.emulator_headless);
+        assert!(crate::shell_settings::load().emulator_headless);
+
+        let updated = handle_emu_quick_switch_click(&settings);
+        assert!(updated.emulator_quick_switch);
+        assert!(crate::shell_settings::load().emulator_quick_switch);
 
         drop(restore);
     }

@@ -478,6 +478,9 @@ pub struct ShellMenuLabels {
     pub emu_tier_readonly: String,
     pub emu_tier_manual: String,
     pub emu_tier_selfheal: String,
+    /// Emulator display mode toggles under the Emulator control submenu.
+    pub emu_default_headless: String,
+    pub emu_quick_switch: String,
     /// Background mode toggles (macOS dynamic activation policy).
     pub close_to_tray: String,
     pub hide_dock_in_background: String,
@@ -510,6 +513,8 @@ pub fn shell_menu_labels(lang: &str) -> ShellMenuLabels {
         emu_tier_readonly,
         emu_tier_manual,
         emu_tier_selfheal,
+        emu_default_headless,
+        emu_quick_switch,
         close_to_tray,
         hide_dock_in_background,
         destroy_webview_on_hide,
@@ -535,6 +540,8 @@ pub fn shell_menu_labels(lang: &str) -> ShellMenuLabels {
             "唯讀監視",
             "手動啟停＋互斥攔截",
             "條件自癒",
+            "預設無頭啟動（無視窗）",
+            "允許運行中一鍵切換（重啟模擬器）",
             "關閉視窗時隱藏到選單列",
             "背景執行時隱藏 Dock 圖示",
             "關窗時銷毀 WebView 釋放記憶體",
@@ -560,6 +567,8 @@ pub fn shell_menu_labels(lang: &str) -> ShellMenuLabels {
             "Read-only",
             "Manual + guard",
             "Self-heal",
+            "Launch headless by default (no window)",
+            "Allow one-click mode switch while running (restarts AVD)",
             "Hide to menu bar on close",
             "Hide Dock icon in background",
             "Destroy WebView when hidden",
@@ -585,6 +594,8 @@ pub fn shell_menu_labels(lang: &str) -> ShellMenuLabels {
             "読み取り専用",
             "手動＋ガード",
             "自動復帰",
+            "デフォルトでヘッドレス起動（ウィンドウなし）",
+            "実行中のワンクリック切替を許可（再起動）",
             "ウィンドウを閉じたらメニューバーに格納",
             "バックグラウンド時は Dock アイコンを隠す",
             "非表示時に WebView を破棄してメモリを解放",
@@ -611,6 +622,8 @@ pub fn shell_menu_labels(lang: &str) -> ShellMenuLabels {
             "只读监视",
             "手动启停＋互斥拦截",
             "条件自愈",
+            "默认无头启动（无窗口）",
+            "允许运行中一键切换（重启模拟器）",
             "关闭窗口时隐藏到菜单栏",
             "后台时隐藏 Dock 图标",
             "关窗时销毁 WebView 释放内存",
@@ -637,6 +650,8 @@ pub fn shell_menu_labels(lang: &str) -> ShellMenuLabels {
         emu_tier_readonly: emu_tier_readonly.into(),
         emu_tier_manual: emu_tier_manual.into(),
         emu_tier_selfheal: emu_tier_selfheal.into(),
+        emu_default_headless: emu_default_headless.into(),
+        emu_quick_switch: emu_quick_switch.into(),
         close_to_tray: close_to_tray.into(),
         hide_dock_in_background: hide_dock_in_background.into(),
         destroy_webview_on_hide: destroy_webview_on_hide.into(),
@@ -1601,6 +1616,8 @@ mod tests {
             assert!(!labels.notify_task_done.is_empty(), "lang {lang}");
             assert!(!labels.notify_death_body.is_empty(), "lang {lang}");
             assert!(!labels.notify_emu_body.is_empty(), "lang {lang}");
+            assert!(!labels.emu_default_headless.is_empty(), "lang {lang}");
+            assert!(!labels.emu_quick_switch.is_empty(), "lang {lang}");
             assert_eq!(
                 labels.lang_names,
                 vec![

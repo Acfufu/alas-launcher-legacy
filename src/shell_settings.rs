@@ -99,6 +99,15 @@ pub struct ShellSettings {
     /// Remote page can never flip the safety boundary (2026-10-28 decision).
     #[serde(default)]
     pub emulator_control: ControlTier,
+    /// Default emulator launch mode (`true` = headless `-no-window`,
+    /// `false` = windowed Qt UI). Default OFF (windowed).
+    #[serde(default)]
+    pub emulator_headless: bool,
+    /// Allow one-click windowed↔headless switching while an AVD is running
+    /// (graceful `emu kill` → wait for exit → relaunch in target mode).
+    /// Default OFF: stop first, then choose windowed or headless.
+    #[serde(default)]
+    pub emulator_quick_switch: bool,
     /// Log/error-screenshot retention DAYS (direction-7a). 0 = unlimited.
     /// Enforced by the launcher's log_cleanup thread over the payload log/.
     #[serde(default = "default_log_retention_days")]
@@ -150,6 +159,8 @@ impl Default for ShellSettings {
             notify_task_complete: false,
             notify_emulator: true,
             emulator_control: ControlTier::default(),
+            emulator_headless: false,
+            emulator_quick_switch: false,
             log_retention_days: 14,
             log_size_limit_gb: 5.0,
             close_to_tray: true,
@@ -449,6 +460,8 @@ mod tests {
             notify_task_complete: true,
             notify_emulator: false,
             emulator_control: ControlTier::SelfHeal,
+            emulator_headless: true,
+            emulator_quick_switch: true,
             log_retention_days: 30,
             log_size_limit_gb: 2.5,
             close_to_tray: false,
@@ -467,6 +480,8 @@ mod tests {
         assert!(s.close_to_tray);
         assert!(s.hide_dock_in_background);
         assert!(s.destroy_webview_on_hide);
+        assert!(!s.emulator_headless);
+        assert!(!s.emulator_quick_switch);
     }
 
     #[test]

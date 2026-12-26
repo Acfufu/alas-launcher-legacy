@@ -78,10 +78,15 @@ pub struct EmuEvent {
     pub incident: EmuIncident,
 }
 
-/// Fresh tier read (the settings file is the source of truth — the menu
-/// persists every tier click immediately).
+/// Fresh settings read (the settings file is the source of truth — the menu
+/// persists every click immediately).
+fn current_settings() -> shell_settings::ShellSettings {
+    shell_settings::load()
+}
+
+/// Fresh tier read (derived from [`current_settings`]).
 fn current_tier() -> ControlTier {
-    shell_settings::load().emulator_control
+    current_settings().emulator_control
 }
 
 /// AVDs that may run while MaaEnd is present (crash 九/十号 verdict: Endfield
@@ -161,17 +166,28 @@ pub(crate) fn revive_decision(
     ReviveDecision::Revive
 }
 
-/// Parse one `ps axww -o command=` line into (avd name, optional `-port`).
+/// Running qemu metadata parsed from one `ps axww -o command=` line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct QemuProc {
+    pub port: Option<u16>,
+    pub headless: bool,
+}
+
+/// Parse one `ps axww -o command=` line into (avd name, [`QemuProc`]).
 /// Only argv[0] (the first token — the emulator binary's absolute path) may
 /// identify a qemu process, so `grep qemu-system -avd X` style probe lines
-/// never false-positive. Returns `None` for non-qemu lines. Pure.
-pub(crate) fn parse_qemu_line(line: &str) -> Option<(String, Option<u16>)> {
+/// never false-positive. Headless is detected from either the dedicated
+/// `qemu-system-*-headless` binary or an explicit `-no-window`/`-no_window`
+/// flag. Returns `None` for non-qemu lines. Pure.
+pub(crate) fn parse_qemu_line(line: &str) -> Option<(String, QemuProc)> {
     let tokens: Vec<&str> = line.split_whitespace().collect();
-    if !tokens.first().is_some_and(|first| first.contains("qemu-system")) {
+    let first = tokens.first()?;
+    if !first.contains("qemu-system") {
         return None;
     }
     let mut name = None;
     let mut port = None;
+    let mut headless = first.contains("-headless");
     let mut i = 0;
     while i < tokens.len() {
         match tokens[i] {
@@ -183,10 +199,14 @@ pub(crate) fn parse_qemu_line(line: &str) -> Option<(String, Option<u16>)> {
                 port = tokens.get(i + 1).and_then(|s| s.parse().ok());
                 i += 2;
             }
+            "-no-window" | "-no_window" => {
+                headless = true;
+                i += 1;
+            }
             _ => i += 1,
         }
     }
-    name.map(|name| (name, port))
+    name.map(|name| (name, QemuProc { port, headless }))
 }
 
 /// MaaEnd presence predicate for a `ps` command line. Path-prefix match on
@@ -343,7 +363,7 @@ fn ps_lines() -> Vec<String> {
 
 /// One shared ps pass for MaaEnd presence and qemu liveness, used by fleet
 /// snapshots, manual starts and self-heal. No cached process state.
-fn process_snapshot() -> (bool, BTreeMap<String, Option<u16>>) {
+fn process_snapshot() -> (bool, BTreeMap<String, QemuProc>) {
     #[cfg(unix)]
     {
         process_snapshot_with(ps_lines)
@@ -356,18 +376,18 @@ fn process_snapshot() -> (bool, BTreeMap<String, Option<u16>>) {
 
 fn process_snapshot_with(
     read_lines: impl FnOnce() -> Vec<String>,
-) -> (bool, BTreeMap<String, Option<u16>>) {
+) -> (bool, BTreeMap<String, QemuProc>) {
     let lines = read_lines();
     (maaend_from(&lines), running_qemus_from(&lines))
 }
 
 /// Running qemu processes keyed by AVD name over an existing `ps` pass.
-fn running_qemus_from(lines: &[String]) -> BTreeMap<String, Option<u16>> {
+fn running_qemus_from(lines: &[String]) -> BTreeMap<String, QemuProc> {
     let mut map = BTreeMap::new();
     #[cfg(unix)]
     for line in lines {
-        if let Some((name, port)) = parse_qemu_line(line) {
-            map.insert(name, port);
+        if let Some((name, proc_info)) = parse_qemu_line(line) {
+            map.insert(name, proc_info);
         }
     }
     let _ = lines; // silence unused on Windows
@@ -440,6 +460,10 @@ fn serials_by_avd_with(
 pub struct AvdStatus {
     pub name: String,
     pub running: bool,
+    /// Running display mode when determinable: `Some(true)` = headless
+    /// (`-no-window` / `qemu-system-*-headless`), `Some(false)` = windowed Qt,
+    /// `None` = stopped or unknown (e.g. Windows adb-only detection).
+    pub headless: Option<bool>,
     /// adb serial (e.g. `emulator-5554`) when resolvable.
     pub serial: Option<String>,
     /// Fleet console-port convention for this AVD, if any.
@@ -455,27 +479,37 @@ pub struct FleetStatus {
     /// Current tier id: `readonly` | `manual` | `selfheal`.
     pub tier: &'static str,
     pub maaend_present: bool,
+    /// Default launch mode from settings (`true` = headless, `false` = windowed).
+    pub default_headless: bool,
+    /// Whether in-place running mode switch (stop → wait → relaunch) is enabled.
+    pub quick_switch: bool,
     pub avds: Vec<AvdStatus>,
 }
 
-/// Probe everything and assemble the panel payload. Tier comes from the
+/// Probe everything and assemble the panel payload. Settings come from the
 /// settings FILE (fresh read — the menu persists every change immediately).
 pub fn fleet_snapshot() -> FleetStatus {
-    let tier = current_tier();
+    let settings = current_settings();
+    let tier = settings.emulator_control;
     let (maaend, running) = process_snapshot();
     let serials = serials_by_avd();
     let avds = avd_inventory()
         .into_iter()
         .map(|name| {
-            let qemu = running.get(&name);
+            let qemu = running.get(&name).copied();
             let running_flag = qemu.is_some() || serials.contains_key(&name);
             AvdStatus {
                 name: name.clone(),
                 running: running_flag,
+                headless: if running_flag {
+                    qemu.map(|q| q.headless)
+                } else {
+                    None
+                },
                 serial: serials.get(&name).cloned().or_else(|| {
                     // Fall back to the pinned/console port when the qemu
                     // cmdline carried it (-port explicit).
-                    qemu.copied().flatten().map(|p| format!("emulator-{p}"))
+                    qemu.and_then(|q| q.port).map(|p| format!("emulator-{p}"))
                 }),
                 pinned_port: pinned_port(&name),
                 blocked: start_block_reason(tier, &name, maaend),
@@ -485,6 +519,8 @@ pub fn fleet_snapshot() -> FleetStatus {
     FleetStatus {
         tier: tier.as_str(),
         maaend_present: maaend,
+        default_headless: settings.emulator_headless,
+        quick_switch: settings.emulator_quick_switch,
         avds,
     }
 }
@@ -496,18 +532,14 @@ pub fn fleet_snapshot() -> FleetStatus {
 /// Serialize concurrent start/stop dispatches (double-click guard).
 static OP_IN_FLIGHT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// The launch recipe mirrors the observed Studio/manual launch of this fleet
-/// (windowed, no snapshot storage, full network). `-no-window` would drop
-/// GuestAngle without `-feature GuestAngle` (android-avd-gl-shim-crashes) —
-/// deliberately NOT headless.
-fn spawn_emulator(name: &str) -> Result<(), String> {
-    if !avd_inventory().iter().any(|n| n == name) {
-        return Err("no-such-avd".into());
-    }
-    let emulator = emulator_path();
-    if !emulator.exists() {
-        return Err("emulator-binary-missing".into());
-    }
+/// Build emulator CLI arguments for `name` in windowed or headless mode. Pure.
+///
+/// The windowed recipe mirrors the observed Studio/manual launch of this fleet
+/// (no snapshot storage, full network). Headless adds `-no-window` AND pins
+/// `-feature GuestAngle` so headless startup (which has no host window
+/// swapchain) never drops GuestAngle and falls back to the deprecated macOS GL
+/// shim (`android-avd-gl-shim-crashes`).
+pub(crate) fn build_launch_args(name: &str, headless: bool) -> Vec<String> {
     let mut args: Vec<String> = vec![
         "-avd".into(),
         name.into(),
@@ -517,10 +549,27 @@ fn spawn_emulator(name: &str) -> Result<(), String> {
         "full".into(),
         "-no-snapstorage".into(),
     ];
+    if headless {
+        args.push("-no-window".into());
+        args.push("-feature".into());
+        args.push("GuestAngle".into());
+    }
     if let Some(port) = pinned_port(name) {
         args.push("-port".into());
         args.push(port.to_string());
     }
+    args
+}
+
+fn spawn_emulator(name: &str, headless: bool) -> Result<(), String> {
+    if !avd_inventory().iter().any(|n| n == name) {
+        return Err("no-such-avd".into());
+    }
+    let emulator = emulator_path();
+    if !emulator.exists() {
+        return Err("emulator-binary-missing".into());
+    }
+    let args = build_launch_args(name, headless);
     let child = Command::new(&emulator)
         .args(&args)
         // 37.3.10 defaults host Vulkan to the new KosmicKrisp ICD (Mesa
@@ -536,12 +585,15 @@ fn spawn_emulator(name: &str) -> Result<(), String> {
         .stderr(Stdio::null())
         .spawn()
         .map_err(|e| {
-            warn!("emulator spawn failed for {name}: {e}");
+            warn!("emulator spawn failed for {name} (headless={headless}): {e}");
             "spawn-failed"
         })?;
     // Reap off-thread without blocking start. No exit-time kill registration:
     // the emulator may outlive the launcher, just like a manual launch.
-    info!("emulator spawned for {name}: pid {}", child.id());
+    info!(
+        "emulator spawned for {name} (headless={headless}): pid {}",
+        child.id()
+    );
     reap_detached_child(child);
     Ok(())
 }
@@ -555,21 +607,178 @@ fn reap_detached_child(mut child: std::process::Child) -> std::thread::JoinHandl
 }
 
 /// Manual start from the webapp panel. Enforces the tier + mutex rule at
-/// click time (the decision, not a cached snapshot). A successful manual
-/// start also clears any self-heal crash-loop halt for that AVD.
-pub fn manual_start(name: &str) -> Result<(), String> {
+/// click time (the decision, not a cached snapshot). `headless: None` falls
+/// back to the persisted `emulator_headless` setting (keeps older frontends
+/// backwards compatible). A successful manual start also clears any self-heal
+/// crash-loop halt for that AVD and records its launch mode for self-heal.
+pub fn manual_start(name: &str, headless: Option<bool>) -> Result<(), String> {
     let _guard = PermitRelease::try_acquire().ok_or("busy")?;
-    let tier = current_tier();
+    let settings = current_settings();
+    let target_headless = headless.unwrap_or(settings.emulator_headless);
     let (maaend, running) = process_snapshot();
-    if let Some(reason) = start_block_reason(tier, name, maaend) {
+    if let Some(reason) = start_block_reason(settings.emulator_control, name, maaend) {
         return Err(reason.into());
     }
     if running.contains_key(name) || serials_by_avd().contains_key(name) {
         return Err("already-running".into());
     }
-    spawn_emulator(name)?;
-    clear_halt(name);
+    spawn_emulator(name, target_headless)?;
+    clear_halt_with_mode(name, target_headless);
     Ok(())
+}
+
+/// Graceful shutdown timeout while waiting for the old qemu process to exit
+/// and release its AVD locks / fixed console port before relaunching.
+const SWITCH_STOP_TIMEOUT: Duration = Duration::from_secs(20);
+const SWITCH_STOP_POLL: Duration = Duration::from_millis(300);
+const SWITCH_POST_EXIT_SETTLE: Duration = Duration::from_millis(300);
+
+struct SwitchPolicy {
+    stop_timeout: Duration,
+    poll_interval: Duration,
+    post_exit_settle: Duration,
+}
+
+impl Default for SwitchPolicy {
+    fn default() -> Self {
+        Self {
+            stop_timeout: SWITCH_STOP_TIMEOUT,
+            poll_interval: SWITCH_STOP_POLL,
+            post_exit_settle: SWITCH_POST_EXIT_SETTLE,
+        }
+    }
+}
+
+struct SwitchPreSnapshot {
+    tier: ControlTier,
+    quick_switch: bool,
+    maaend: bool,
+    avd_exists: bool,
+    emulator_exists: bool,
+    qemu: Option<QemuProc>,
+    serial: Option<String>,
+}
+
+/// Manual one-click mode switch (windowed ↔ headless) for a running AVD.
+/// Gated by `settings.emulator_quick_switch` (default OFF). Validates tier,
+/// MaaEnd mutex, binary/AVD presence and current mode BEFORE issuing `emu
+/// kill`, then waits for the old process to exit cleanly, re-checks the
+/// start gate (in case MaaEnd appeared during shutdown), and relaunches.
+pub fn manual_switch_mode(name: &str, target_headless: bool) -> Result<(), String> {
+    let _guard = PermitRelease::try_acquire().ok_or("busy")?;
+    let adb = adb_path();
+    switch_mode_with(
+        name,
+        target_headless,
+        SwitchPolicy::default(),
+        || {
+            let settings = current_settings();
+            let (maaend, running) = process_snapshot();
+            let serials = serials_by_avd();
+            SwitchPreSnapshot {
+                tier: settings.emulator_control,
+                quick_switch: settings.emulator_quick_switch,
+                maaend,
+                avd_exists: avd_inventory().iter().any(|n| n == name),
+                emulator_exists: emulator_path().exists(),
+                qemu: running.get(name).copied(),
+                serial: serials.get(name).cloned(),
+            }
+        },
+        |serial| {
+            run_with_timeout(
+                &adb.to_string_lossy(),
+                &["-s", serial, "emu", "kill"],
+                Duration::from_secs(10),
+            )
+            .is_some()
+        },
+        || {
+            let (_, running) = process_snapshot();
+            running.contains_key(name) || serials_by_avd().contains_key(name)
+        },
+        || {
+            let settings = current_settings();
+            let (maaend, _) = process_snapshot();
+            start_block_reason(settings.emulator_control, name, maaend)
+        },
+        |headless| spawn_emulator(name, headless),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn switch_mode_with(
+    name: &str,
+    target_headless: bool,
+    policy: SwitchPolicy,
+    pre_snapshot: impl FnOnce() -> SwitchPreSnapshot,
+    stop_serial: impl FnOnce(&str) -> bool,
+    mut is_alive: impl FnMut() -> bool,
+    recheck_start_block: impl FnOnce() -> Option<&'static str>,
+    spawn: impl FnOnce(bool) -> Result<(), String>,
+) -> Result<(), String> {
+    let pre = pre_snapshot();
+    if !pre.quick_switch {
+        return Err("quick-switch-disabled".into());
+    }
+    if let Some(reason) = start_block_reason(pre.tier, name, pre.maaend) {
+        return Err(reason.into());
+    }
+    if !pre.avd_exists {
+        return Err("no-such-avd".into());
+    }
+    if !pre.emulator_exists {
+        return Err("emulator-binary-missing".into());
+    }
+    if pre.qemu.is_none() && pre.serial.is_none() {
+        return Err("not-running".into());
+    }
+    if pre.qemu.is_some_and(|q| q.headless == target_headless) {
+        return Err("already-in-mode".into());
+    }
+    let Some(serial) = pre.serial else {
+        return Err("not-ready".into());
+    };
+
+    mark_expected_stop(name);
+    if !stop_serial(&serial) {
+        clear_expected_stop(name);
+        return Err("adb-failed".into());
+    }
+
+    let deadline = Instant::now() + policy.stop_timeout;
+    let exited = loop {
+        if !is_alive() {
+            break true;
+        }
+        if Instant::now() >= deadline {
+            break false;
+        }
+        std::thread::sleep(policy.poll_interval);
+    };
+    if !exited {
+        set_halt(name);
+        return Err("stop-timeout".into());
+    }
+    if !policy.post_exit_settle.is_zero() {
+        std::thread::sleep(policy.post_exit_settle);
+    }
+
+    if let Some(reason) = recheck_start_block() {
+        set_halt(name);
+        return Err(reason.into());
+    }
+
+    match spawn(target_headless) {
+        Ok(()) => {
+            clear_halt_with_mode(name, target_headless);
+            Ok(())
+        }
+        Err(err) => {
+            set_halt(name);
+            Err(err)
+        }
+    }
 }
 
 /// Manual stop: graceful console shutdown (`emu kill`), never a signal.
@@ -609,6 +818,10 @@ fn mark_expected_stop(name: &str) {
         .lock()
         .unwrap()
         .insert(name.to_string(), Instant::now());
+}
+
+fn clear_expected_stop(name: &str) {
+    expected_stops().lock().unwrap().remove(name);
 }
 
 /// Whether a death of `name` right now was pre-announced by [`manual_stop`]
@@ -667,6 +880,9 @@ struct HealTrack {
     stuck_fails: u8,
     /// Stuck incident already fired for this episode (re-armed by success).
     stuck_fired: bool,
+    /// Last observed or requested display mode (`Some(true)` = headless,
+    /// `Some(false)` = windowed), preserved across self-heal revives.
+    last_headless: Option<bool>,
     revision: u64,
     pending_revive: bool,
 }
@@ -678,11 +894,18 @@ impl HealTrack {
     }
 
     fn mark_running(&mut self) {
+        self.mark_running_with_mode(None);
+    }
+
+    fn mark_running_with_mode(&mut self, headless: Option<bool>) {
         self.cancel_revive();
         self.running_since = Some(Instant::now());
         self.halted = false;
         self.stuck_fails = 0;
         self.stuck_fired = false;
+        if headless.is_some() {
+            self.last_headless = headless;
+        }
     }
 
     fn can_revive(&self, revision: u64) -> bool {
@@ -694,20 +917,21 @@ struct ReviveProbe {
     tier: ControlTier,
     maaend: bool,
     running: bool,
+    default_headless: bool,
 }
 
 fn attempt_revive(
     name: &str,
     revision: u64,
     probe: impl FnOnce() -> ReviveProbe,
-    spawn: impl FnOnce() -> Result<(), String>,
+    spawn: impl FnOnce(bool) -> Result<(), String>,
 ) -> Option<EmuIncident> {
     let _guard = PermitRelease::try_acquire()?;
     if !heal_state().lock().unwrap().get(name)?.can_revive(revision) {
         return None;
     }
     let fresh = probe();
-    {
+    let revive_headless = {
         let mut state = heal_state().lock().unwrap();
         let track = state.get_mut(name)?;
         if !track.can_revive(revision) {
@@ -721,13 +945,14 @@ fn attempt_revive(
             track.cancel_revive();
             return Some(EmuIncident::Died);
         }
-    }
-    let result = spawn();
+        track.last_headless.unwrap_or(fresh.default_headless)
+    };
+    let result = spawn(revive_headless);
     let mut state = heal_state().lock().unwrap();
     let track = state.get_mut(name)?;
     match result {
         Ok(()) => {
-            track.mark_running();
+            track.mark_running_with_mode(Some(revive_headless));
             Some(EmuIncident::CrashRevived)
         }
         Err(error) => {
@@ -745,8 +970,19 @@ fn heal_state() -> &'static std::sync::Mutex<BTreeMap<String, HealTrack>> {
     STATE.get_or_init(|| std::sync::Mutex::new(BTreeMap::new()))
 }
 
+#[cfg(test)]
 fn clear_halt(name: &str) {
     heal_state().lock().unwrap().entry(name.to_owned()).or_default().mark_running();
+    expected_stops().lock().unwrap().remove(name);
+}
+
+fn clear_halt_with_mode(name: &str, headless: bool) {
+    heal_state()
+        .lock()
+        .unwrap()
+        .entry(name.to_owned())
+        .or_default()
+        .mark_running_with_mode(Some(headless));
     expected_stops().lock().unwrap().remove(name);
 }
 
@@ -837,8 +1073,11 @@ pub fn spawn_self_heal_poller(notify: Box<dyn Fn(EmuEvent) + Send + 'static>) {
                             continue;
                         }
                         if is_running {
+                            let observed_headless = running.get(&name).map(|q| q.headless);
                             if track.running_since.is_none() {
-                                track.mark_running();
+                                track.mark_running_with_mode(observed_headless);
+                            } else if observed_headless.is_some() {
+                                track.last_headless = observed_headless;
                             }
                             continue;
                         }
@@ -883,11 +1122,17 @@ pub fn spawn_self_heal_poller(notify: Box<dyn Fn(EmuEvent) + Send + 'static>) {
                     match action {
                         Action::Revive(revision) => {
                             let incident = attempt_revive(&name, revision, || {
+                                let settings = current_settings();
                                 let (maaend, running) = process_snapshot();
                                 let running = running.contains_key(&name)
                                     || serials_by_avd().contains_key(&name);
-                                ReviveProbe { tier: current_tier(), maaend, running }
-                            }, || spawn_emulator(&name));
+                                ReviveProbe {
+                                    tier: settings.emulator_control,
+                                    maaend,
+                                    running,
+                                    default_headless: settings.emulator_headless,
+                                }
+                            }, |headless| spawn_emulator(&name, headless));
                             if let Some(incident) = incident {
                                 notify(EmuEvent { avd: name, incident });
                             }
@@ -963,7 +1208,12 @@ mod tests {
     }
 
     fn revive_probe() -> ReviveProbe {
-        ReviveProbe { tier: ControlTier::SelfHeal, maaend: false, running: false }
+        ReviveProbe {
+            tier: ControlTier::SelfHeal,
+            maaend: false,
+            running: false,
+            default_headless: false,
+        }
     }
 
     #[test]
@@ -972,7 +1222,7 @@ mod tests {
         let name = "ReviveBusy";
         let revision = pending_revive(name);
         let calls = std::cell::Cell::new(0);
-        let spawn = || { calls.set(calls.get() + 1); Ok(()) };
+        let spawn = |_| { calls.set(calls.get() + 1); Ok(()) };
         let guard = PermitRelease::try_acquire().unwrap();
         assert_eq!(attempt_revive(name, revision, revive_probe, spawn), None);
         assert_eq!(calls.get(), 0);
@@ -988,6 +1238,48 @@ mod tests {
     }
 
     #[test]
+    fn revive_preserves_last_headless_mode_and_falls_back_to_default() {
+        let _test = REVIVE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+        let name = "ReviveHeadlessPreserved";
+        heal_state().lock().unwrap().insert(name.to_owned(), HealTrack {
+            revision: 3,
+            pending_revive: true,
+            last_headless: Some(true),
+            ..Default::default()
+        });
+        let seen = std::cell::Cell::new(None);
+        let res = attempt_revive(name, 3, revive_probe, |h| {
+            seen.set(Some(h));
+            Ok(())
+        });
+        assert_eq!(res, Some(EmuIncident::CrashRevived));
+        assert_eq!(seen.get(), Some(true));
+        assert_eq!(heal_state().lock().unwrap()[name].last_headless, Some(true));
+
+        let fallback = "ReviveHeadlessFallback";
+        heal_state().lock().unwrap().insert(fallback.to_owned(), HealTrack {
+            revision: 4,
+            pending_revive: true,
+            last_headless: None,
+            ..Default::default()
+        });
+        let seen_fb = std::cell::Cell::new(None);
+        let res_fb = attempt_revive(
+            fallback,
+            4,
+            || ReviveProbe { default_headless: true, ..revive_probe() },
+            |h| {
+                seen_fb.set(Some(h));
+                Ok(())
+            },
+        );
+        assert_eq!(res_fb, Some(EmuIncident::CrashRevived));
+        assert_eq!(seen_fb.get(), Some(true));
+        assert_eq!(heal_state().lock().unwrap()[fallback].last_headless, Some(true));
+    }
+
+    #[test]
     fn revive_manual_actions_invalidate_queued_work() {
         let _test = REVIVE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         for starting in [true, false] {
@@ -999,7 +1291,7 @@ mod tests {
                 mark_expected_stop(name);
             }
             let calls = std::cell::Cell::new(0);
-            let result = attempt_revive(name, revision, revive_probe, || {
+            let result = attempt_revive(name, revision, revive_probe, |_| {
                 calls.set(calls.get() + 1);
                 Ok(())
             });
@@ -1016,7 +1308,7 @@ mod tests {
         let revision = pending_revive(name);
         heal_state().lock().unwrap().get_mut(name).unwrap().revision += 1;
         let calls = std::cell::Cell::new(0);
-        let spawn = || { calls.set(calls.get() + 1); Ok(()) };
+        let spawn = |_| { calls.set(calls.get() + 1); Ok(()) };
         assert_eq!(attempt_revive(name, revision, revive_probe, spawn), None);
         assert_eq!(calls.get(), 0);
         assert!(heal_state().lock().unwrap()[name].pending_revive);
@@ -1033,7 +1325,7 @@ mod tests {
         let result = attempt_revive(name, revision, || {
             clear_halt(name);
             revive_probe()
-        }, || { calls.set(calls.get() + 1); Ok(()) });
+        }, |_| { calls.set(calls.get() + 1); Ok(()) });
         assert_eq!(calls.get(), 0, "probe must not revive an obsolete generation");
         assert_eq!(result, None);
     }
@@ -1048,7 +1340,7 @@ mod tests {
         ] {
             let revision = pending_revive(name);
             let calls = std::cell::Cell::new(0);
-            let result = attempt_revive(name, revision, || probe, || {
+            let result = attempt_revive(name, revision, || probe, |_| {
                 calls.set(calls.get() + 1);
                 Ok(())
             });
@@ -1063,9 +1355,9 @@ mod tests {
         let _test = REVIVE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let name = "ReviveSpawnFailure";
         let revision = pending_revive(name);
-        assert_eq!(attempt_revive(name, revision, revive_probe, || Err("spawn-failed".into())), Some(EmuIncident::Died));
+        assert_eq!(attempt_revive(name, revision, revive_probe, |_| Err("spawn-failed".into())), Some(EmuIncident::Died));
         let calls = std::cell::Cell::new(0);
-        assert_eq!(attempt_revive(name, revision, revive_probe, || {
+        assert_eq!(attempt_revive(name, revision, revive_probe, |_| {
             calls.set(calls.get() + 1);
             Ok(())
         }), None);
@@ -1074,6 +1366,210 @@ mod tests {
         assert!(state[name].halted);
         assert!(state[name].running_since.is_none());
         assert!(!state[name].pending_revive);
+    }
+
+    fn fast_switch_policy() -> SwitchPolicy {
+        SwitchPolicy {
+            stop_timeout: Duration::from_millis(60),
+            poll_interval: Duration::from_millis(5),
+            post_exit_settle: Duration::ZERO,
+        }
+    }
+
+    fn switch_pre_running(headless: bool) -> SwitchPreSnapshot {
+        SwitchPreSnapshot {
+            tier: ControlTier::ManualGuarded,
+            quick_switch: true,
+            maaend: false,
+            avd_exists: true,
+            emulator_exists: true,
+            qemu: Some(QemuProc { port: Some(5554), headless }),
+            serial: Some("emulator-5554".into()),
+        }
+    }
+
+    #[test]
+    fn switch_mode_prechecks_refuse_without_stopping() {
+        let _test = REVIVE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let cases: [(&str, bool, SwitchPreSnapshot, &str); 7] = [
+            (
+                "SwitchDisabled",
+                true,
+                SwitchPreSnapshot { quick_switch: false, ..switch_pre_running(false) },
+                "quick-switch-disabled",
+            ),
+            (
+                "SwitchReadOnly",
+                true,
+                SwitchPreSnapshot { tier: ControlTier::ReadOnly, ..switch_pre_running(false) },
+                "read-only",
+            ),
+            (
+                "SwitchMaaEnd",
+                true,
+                SwitchPreSnapshot { maaend: true, ..switch_pre_running(false) },
+                "maaend-mutex",
+            ),
+            (
+                "SwitchNoAvd",
+                true,
+                SwitchPreSnapshot { avd_exists: false, ..switch_pre_running(false) },
+                "no-such-avd",
+            ),
+            (
+                "SwitchNotRunning",
+                true,
+                SwitchPreSnapshot { qemu: None, serial: None, ..switch_pre_running(false) },
+                "not-running",
+            ),
+            (
+                "SwitchSameMode",
+                true,
+                switch_pre_running(true),
+                "already-in-mode",
+            ),
+            (
+                "SwitchNotReady",
+                true,
+                SwitchPreSnapshot { serial: None, ..switch_pre_running(false) },
+                "not-ready",
+            ),
+        ];
+        for (name, target, pre, expected) in cases {
+            let stopped = std::cell::Cell::new(false);
+            let spawned = std::cell::Cell::new(false);
+            let err = switch_mode_with(
+                name,
+                target,
+                fast_switch_policy(),
+                || pre,
+                |_| { stopped.set(true); true },
+                || false,
+                || None,
+                |_| { spawned.set(true); Ok(()) },
+            )
+            .unwrap_err();
+            assert_eq!(err, expected, "{name}");
+            assert!(!stopped.get(), "{name} must not stop old emulator on precheck fail");
+            assert!(!spawned.get(), "{name} must not spawn on precheck fail");
+        }
+    }
+
+    #[test]
+    fn switch_mode_adb_failure_clears_expected_stop_marker() {
+        let _test = REVIVE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let name = "SwitchAdbFail";
+        let err = switch_mode_with(
+            name,
+            true,
+            fast_switch_policy(),
+            || switch_pre_running(false),
+            |_| false,
+            || true,
+            || None,
+            |_| panic!("spawn must not run when emu kill fails"),
+        )
+        .unwrap_err();
+        assert_eq!(err, "adb-failed");
+        assert!(
+            !consume_expected_stop(name),
+            "failed emu kill must not swallow a later genuine crash"
+        );
+    }
+
+    #[test]
+    fn switch_mode_timeout_and_post_stop_block_halt_without_spawning() {
+        let _test = REVIVE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+        let timeout_name = "SwitchTimeout";
+        let err = switch_mode_with(
+            timeout_name,
+            true,
+            fast_switch_policy(),
+            || switch_pre_running(false),
+            |_| true,
+            || true,
+            || None,
+            |_| panic!("spawn must not run on stop timeout"),
+        )
+        .unwrap_err();
+        assert_eq!(err, "stop-timeout");
+        assert!(heal_state().lock().unwrap()[timeout_name].halted);
+        consume_expected_stop(timeout_name);
+
+        let blocked_name = "SwitchPostBlock";
+        let err = switch_mode_with(
+            blocked_name,
+            true,
+            fast_switch_policy(),
+            || switch_pre_running(false),
+            |_| true,
+            || false,
+            || Some("maaend-mutex"),
+            |_| panic!("spawn must not run when MaaEnd arrived during stop"),
+        )
+        .unwrap_err();
+        assert_eq!(err, "maaend-mutex");
+        assert!(heal_state().lock().unwrap()[blocked_name].halted);
+        consume_expected_stop(blocked_name);
+    }
+
+    #[test]
+    fn switch_mode_succeeds_after_exit_and_updates_mode() {
+        let _test = REVIVE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let name = "SwitchSuccess";
+        let polls = std::cell::Cell::new(0u8);
+        let spawned_mode = std::cell::Cell::new(None);
+        let res = switch_mode_with(
+            name,
+            true,
+            fast_switch_policy(),
+            || switch_pre_running(false),
+            |serial| {
+                assert_eq!(serial, "emulator-5554");
+                true
+            },
+            || {
+                let n = polls.get() + 1;
+                polls.set(n);
+                n < 2
+            },
+            || None,
+            |headless| {
+                spawned_mode.set(Some(headless));
+                Ok(())
+            },
+        );
+        assert_eq!(res, Ok(()));
+        assert_eq!(polls.get(), 2);
+        assert_eq!(spawned_mode.get(), Some(true));
+        let state = heal_state().lock().unwrap();
+        assert!(!state[name].halted);
+        assert_eq!(state[name].last_headless, Some(true));
+        assert!(
+            !consume_expected_stop(name),
+            "successful switch must clear expected_stop so future crashes notify"
+        );
+    }
+
+    #[test]
+    fn switch_mode_spawn_failure_sets_halt() {
+        let _test = REVIVE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let name = "SwitchSpawnFail";
+        let err = switch_mode_with(
+            name,
+            false,
+            fast_switch_policy(),
+            || switch_pre_running(true),
+            |_| true,
+            || false,
+            || None,
+            |_| Err("spawn-failed".into()),
+        )
+        .unwrap_err();
+        assert_eq!(err, "spawn-failed");
+        assert!(heal_state().lock().unwrap()[name].halted);
+        consume_expected_stop(name);
     }
 
     fn tier_json(tier: ControlTier) -> String {
@@ -1094,7 +1590,13 @@ mod tests {
         });
         assert_eq!(scans, 1);
         assert!(maaend);
-        assert_eq!(running, BTreeMap::from([("FakeAvd".into(), Some(5554))]));
+        assert_eq!(
+            running,
+            BTreeMap::from([(
+                "FakeAvd".into(),
+                QemuProc { port: Some(5554), headless: false }
+            )])
+        );
         assert_eq!(process_snapshot_with(Vec::new), (false, BTreeMap::new()));
     }
 
@@ -1340,11 +1842,71 @@ mod tests {
     #[test]
     fn parse_qemu_line_matrix() {
         let line = "/sdk/qemu/darwin-aarch64/qemu-system-aarch64 -netdelay none -netspeed full -no-snapstorage -avd Azurelane";
-        assert_eq!(parse_qemu_line(line), Some(("Azurelane".into(), None)));
+        assert_eq!(
+            parse_qemu_line(line),
+            Some(("Azurelane".into(), QemuProc { port: None, headless: false }))
+        );
         let with_port = "/x/qemu-system-aarch64 -avd Arknight -port 5556 -no-snapstorage";
-        assert_eq!(parse_qemu_line(with_port), Some(("Arknight".into(), Some(5556))));
+        assert_eq!(
+            parse_qemu_line(with_port),
+            Some(("Arknight".into(), QemuProc { port: Some(5556), headless: false }))
+        );
+        let headless_bin = "/sdk/qemu/darwin-aarch64/qemu-system-aarch64-headless -avd Azurelane -no-snapstorage -port 5554";
+        assert_eq!(
+            parse_qemu_line(headless_bin),
+            Some(("Azurelane".into(), QemuProc { port: Some(5554), headless: true }))
+        );
+        let headless_flag = "/sdk/qemu/darwin-aarch64/qemu-system-aarch64 -avd Endfield -no-window -port 5558";
+        assert_eq!(
+            parse_qemu_line(headless_flag),
+            Some(("Endfield".into(), QemuProc { port: Some(5558), headless: true }))
+        );
+        let headless_underscore = "/sdk/qemu/darwin-aarch64/qemu-system-aarch64 -avd Endfield -no_window";
+        assert_eq!(
+            parse_qemu_line(headless_underscore),
+            Some(("Endfield".into(), QemuProc { port: None, headless: true }))
+        );
         assert_eq!(parse_qemu_line("/usr/sbin/sshd -D"), None);
         assert_eq!(parse_qemu_line("grep qemu-system -avd X"), None);
+    }
+
+    #[test]
+    fn build_launch_args_windowed_vs_headless() {
+        assert_eq!(
+            build_launch_args("Azurelane", false),
+            vec![
+                "-avd",
+                "Azurelane",
+                "-netdelay",
+                "none",
+                "-netspeed",
+                "full",
+                "-no-snapstorage",
+                "-port",
+                "5554",
+            ]
+        );
+        assert_eq!(
+            build_launch_args("Azurelane", true),
+            vec![
+                "-avd",
+                "Azurelane",
+                "-netdelay",
+                "none",
+                "-netspeed",
+                "full",
+                "-no-snapstorage",
+                "-no-window",
+                "-feature",
+                "GuestAngle",
+                "-port",
+                "5554",
+            ]
+        );
+        let custom = build_launch_args("CustomAvd", true);
+        assert!(custom.contains(&"-no-window".to_string()));
+        assert!(custom.windows(2).any(|w| w == ["-feature", "GuestAngle"]));
+        assert!(!custom.contains(&"-port".to_string()));
     }
 
     #[test]

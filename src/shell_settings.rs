@@ -106,6 +106,20 @@ pub struct ShellSettings {
     /// Log budget in GIGABYTES (oldest-first beyond the budget). 0 = unlimited.
     #[serde(default = "default_log_size_limit_gb")]
     pub log_size_limit_gb: f64,
+    /// Whether closing the main window hides/destroys it into the menu bar
+    /// instead of quitting the app (macOS dynamic background mode). Default ON.
+    #[serde(default = "default_true")]
+    pub close_to_tray: bool,
+    /// Whether to switch ActivationPolicy to Accessory (hiding the Dock icon
+    /// and Cmd+Tab entry) when no main window is visible. Only effective when
+    /// `close_to_tray` is ON. Default ON.
+    #[serde(default = "default_true")]
+    pub hide_dock_in_background: bool,
+    /// Whether closing the main window to background destroys the WebView (to
+    /// reclaim memory and recreate on reopen) rather than keeping it hidden.
+    /// Only effective when `close_to_tray` is ON. Default ON.
+    #[serde(default = "default_true")]
+    pub destroy_webview_on_hide: bool,
 }
 
 /// Serde fallback for `auto_start_backend` when the field is missing from an
@@ -138,6 +152,9 @@ impl Default for ShellSettings {
             emulator_control: ControlTier::default(),
             log_retention_days: 14,
             log_size_limit_gb: 5.0,
+            close_to_tray: true,
+            hide_dock_in_background: true,
+            destroy_webview_on_hide: true,
         }
     }
 }
@@ -434,10 +451,22 @@ mod tests {
             emulator_control: ControlTier::SelfHeal,
             log_retention_days: 30,
             log_size_limit_gb: 2.5,
+            close_to_tray: false,
+            hide_dock_in_background: false,
+            destroy_webview_on_hide: false,
         };
         let json = serde_json::to_string(&s).unwrap();
         let back: ShellSettings = serde_json::from_str(&json).unwrap();
         assert_eq!(back, s);
+    }
+
+    #[test]
+    fn old_settings_file_without_background_fields_defaults_true() {
+        let s: ShellSettings =
+            serde_json::from_str(r#"{"language": "en-US", "auto_start_backend": false}"#).unwrap();
+        assert!(s.close_to_tray);
+        assert!(s.hide_dock_in_background);
+        assert!(s.destroy_webview_on_hide);
     }
 
     #[test]

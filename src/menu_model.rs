@@ -478,6 +478,10 @@ pub struct ShellMenuLabels {
     pub emu_tier_readonly: String,
     pub emu_tier_manual: String,
     pub emu_tier_selfheal: String,
+    /// Background mode toggles (macOS dynamic activation policy).
+    pub close_to_tray: String,
+    pub hide_dock_in_background: String,
+    pub destroy_webview_on_hide: String,
     pub lang_names: Vec<String>,
 }
 
@@ -506,6 +510,9 @@ pub fn shell_menu_labels(lang: &str) -> ShellMenuLabels {
         emu_tier_readonly,
         emu_tier_manual,
         emu_tier_selfheal,
+        close_to_tray,
+        hide_dock_in_background,
+        destroy_webview_on_hide,
     ) = match lang {
         "zh-TW" => (
             "設定",
@@ -528,6 +535,9 @@ pub fn shell_menu_labels(lang: &str) -> ShellMenuLabels {
             "唯讀監視",
             "手動啟停＋互斥攔截",
             "條件自癒",
+            "關閉視窗時隱藏到選單列",
+            "背景執行時隱藏 Dock 圖示",
+            "關窗時銷毀 WebView 釋放記憶體",
         ),
         "en-US" => (
             "Settings",
@@ -550,6 +560,9 @@ pub fn shell_menu_labels(lang: &str) -> ShellMenuLabels {
             "Read-only",
             "Manual + guard",
             "Self-heal",
+            "Hide to menu bar on close",
+            "Hide Dock icon in background",
+            "Destroy WebView when hidden",
         ),
         "ja-JP" => (
             "設定",
@@ -572,6 +585,9 @@ pub fn shell_menu_labels(lang: &str) -> ShellMenuLabels {
             "読み取り専用",
             "手動＋ガード",
             "自動復帰",
+            "ウィンドウを閉じたらメニューバーに格納",
+            "バックグラウンド時は Dock アイコンを隠す",
+            "非表示時に WebView を破棄してメモリを解放",
         ),
         // zh-CN doubles as the fallback for any unknown or empty language.
         _ => (
@@ -595,6 +611,9 @@ pub fn shell_menu_labels(lang: &str) -> ShellMenuLabels {
             "只读监视",
             "手动启停＋互斥拦截",
             "条件自愈",
+            "关闭窗口时隐藏到菜单栏",
+            "后台时隐藏 Dock 图标",
+            "关窗时销毁 WebView 释放内存",
         ),
     };
     ShellMenuLabels {
@@ -618,6 +637,9 @@ pub fn shell_menu_labels(lang: &str) -> ShellMenuLabels {
         emu_tier_readonly: emu_tier_readonly.into(),
         emu_tier_manual: emu_tier_manual.into(),
         emu_tier_selfheal: emu_tier_selfheal.into(),
+        close_to_tray: close_to_tray.into(),
+        hide_dock_in_background: hide_dock_in_background.into(),
+        destroy_webview_on_hide: destroy_webview_on_hide.into(),
         // Self-names in fixed order, mapping 1:1 to the settings language ids
         // zh-CN, zh-TW, en-US, ja-JP — identical for every language.
         lang_names: vec![

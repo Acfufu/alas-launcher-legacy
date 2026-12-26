@@ -155,12 +155,27 @@ fn spawn_worker(
                     &app,
                     Url::parse(&crate::backend::webui_url(port)).expect("webui url parses"),
                 );
-                if let Some(splash) = app.get_webview_window("splash") {
+                let had_splash = if let Some(splash) = app.get_webview_window("splash") {
                     let _ = splash.destroy();
-                }
-                if let Some(window) = app.get_webview_window("main") {
-                    let _ = window.show();
-                    let _ = window.set_focus();
+                    true
+                } else {
+                    false
+                };
+                if had_splash {
+                    #[cfg(target_os = "macos")]
+                    crate::show_main_window(&app);
+                    #[cfg(not(target_os = "macos"))]
+                    if let Some(window) = app.get_webview_window("main") {
+                        let _ = window.show();
+                        let _ = window.set_focus();
+                    }
+                } else if let Some(window) = app.get_webview_window("main") {
+                    // Preserve silent background mode when the window is hidden
+                    // or destroyed; only refocus an already-visible window.
+                    if window.is_visible().unwrap_or(false) {
+                        let _ = window.show();
+                        let _ = window.set_focus();
+                    }
                 }
                 info!("update-restart: backend restarted with the latest payload");
             }

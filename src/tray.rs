@@ -193,18 +193,7 @@ pub fn build_tray(
                 let _ = shared.refresh.send(());
             }
             "tray-show" => {
-                if let Some(window) = app.get_webview_window("main") {
-                    // R5 审计（A4）：非 Running 时主窗可能仍是初始 about:blank
-                    // （setup 长耗期间从未被导航）——直接 show 是一块纯白空白，
-                    // 观感即"卡死"。先导航到本地化停止页再 show。
-                    if shared.backend.status() != BackendStatus::Running {
-                        let labels = load_control_labels(&shared.settings);
-                        navigate_main(app, main_page_url(BackendStatus::Stopped, port, &labels));
-                    }
-                    let _ = window.unminimize();
-                    let _ = window.show();
-                    let _ = window.set_focus();
-                }
+                crate::show_main_window(app);
             }
             "tray-quit" => {
                 // Triggers the existing ExitRequested -> backend terminate path.
@@ -624,16 +613,23 @@ fn spawn_start_worker(
                     // so an old handshake cannot overwrite a newer session.
                     crate::control_api::run_protocol_handshake(port);
                     navigate_main(&app, main_page_url(BackendStatus::Running, port, &labels));
-                    // R4 审计（P1）：重启场景的成功路径必须自己收拾 UI——
-                    // splash 可能停在 setup 失败错误页（main 从未 show），只
-                    // navigate 不 show 等于「点了没反应」。窗口已就绪的常规
-                    // 路径下两者皆 no-op（splash 已不存在、show 幂等）。
-                    if let Some(splash) = app.get_webview_window("splash") {
+                    // R4 审计（P1）：从 setup 失败的 splash 错误页恢复时必须
+                    // 自己收拾 UI（切回 Regular + 重建/展示主窗）。否则（常规
+                    // 后台态：main 被隐藏或已销毁）保持不打扰——navigate_main
+                    // 只对 hide 态静默刷新 URL、对 destroy 态 no-op，不抢焦点。
+                    let had_splash = if let Some(splash) = app.get_webview_window("splash") {
                         let _ = splash.destroy();
-                    }
-                    if let Some(window) = app.get_webview_window("main") {
-                        let _ = window.show();
-                        let _ = window.set_focus();
+                        true
+                    } else {
+                        false
+                    };
+                    if had_splash {
+                        crate::show_main_window(&app);
+                    } else if let Some(window) = app.get_webview_window("main") {
+                        if window.is_visible().unwrap_or(false) {
+                            let _ = window.show();
+                            let _ = window.set_focus();
+                        }
                     }
                     // 后端就绪后，经控制 API 启动调度器（控制可用时）。有界重试（10×1.5s，
                     // 镜像旧 SCHEDULER_CLICK_TIMEOUT 15s 预算；deadline 在单次调用后
@@ -1086,7 +1082,7 @@ fn uvicorn_alive_child_count(backend_pid: u32, enable_reload: bool) -> usize {
 /// i18n file (current dir); missing payload → built-in zh-CN table, never
 /// panic. Called per menu build/poll, so a live language switch re-renders
 /// the tray without a restart.
-fn load_control_labels(settings: &Arc<Mutex<crate::shell_settings::ShellSettings>>) -> ControlLabels {
+pub(crate) fn load_control_labels(settings: &Arc<Mutex<crate::shell_settings::ShellSettings>>) -> ControlLabels {
     // deploy.yaml is file I/O — read it BEFORE taking the settings lock.
     let deploy_lang = crate::deploy_config::language();
     let lang = settings

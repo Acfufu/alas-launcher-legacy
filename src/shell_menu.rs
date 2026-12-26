@@ -98,6 +98,62 @@ pub fn should_auto_start(settings: &ShellSettings) -> bool {
     settings.auto_start_backend
 }
 
+/// Pure: whether the launcher should hide/destroy the main window into the
+/// menu bar instead of quitting when the user closes it.
+pub fn should_close_to_tray(settings: &ShellSettings) -> bool {
+    settings.close_to_tray
+}
+
+/// Pure: whether the sub-toggles (`hide_dock_in_background` and
+/// `destroy_webview_on_hide`) are enabled in the settings menu. They only
+/// take effect when `close_to_tray` is ON, so they render disabled otherwise.
+pub fn background_sub_items_enabled(settings: &ShellSettings) -> bool {
+    settings.close_to_tray
+}
+
+/// Apply a `settings-close-to-tray` click: flip + persist `close_to_tray`.
+/// Mirrors [`handle_auto_start_click`] (save after dropping the lock; warn on
+/// failure and keep the in-memory state for this session).
+pub fn handle_close_to_tray_click(settings: &Arc<Mutex<ShellSettings>>) -> ShellSettings {
+    let updated = {
+        let mut guard = settings.lock().unwrap();
+        guard.close_to_tray = !guard.close_to_tray;
+        guard.clone()
+    };
+    if let Err(e) = updated.save() {
+        warn!("failed to persist shell settings: {e}; close-to-tray applies for this session only");
+    }
+    updated
+}
+
+/// Apply a `settings-hide-dock` click: flip + persist `hide_dock_in_background`.
+pub fn handle_hide_dock_click(settings: &Arc<Mutex<ShellSettings>>) -> ShellSettings {
+    let updated = {
+        let mut guard = settings.lock().unwrap();
+        guard.hide_dock_in_background = !guard.hide_dock_in_background;
+        guard.clone()
+    };
+    if let Err(e) = updated.save() {
+        warn!("failed to persist shell settings: {e}; hide-dock applies for this session only");
+    }
+    updated
+}
+
+/// Apply a `settings-destroy-webview` click: flip + persist `destroy_webview_on_hide`.
+pub fn handle_destroy_webview_click(settings: &Arc<Mutex<ShellSettings>>) -> ShellSettings {
+    let updated = {
+        let mut guard = settings.lock().unwrap();
+        guard.destroy_webview_on_hide = !guard.destroy_webview_on_hide;
+        guard.clone()
+    };
+    if let Err(e) = updated.save() {
+        warn!(
+            "failed to persist shell settings: {e}; destroy-webview applies for this session only"
+        );
+    }
+    updated
+}
+
 /// Apply a `settings-auto-start` click: flip the shared `auto_start_backend`,
 /// persist it, and return the updated settings. `save()` runs AFTER the lock
 /// is dropped (no file I/O under the lock); a failed save only warns — the
@@ -509,6 +565,9 @@ pub struct SettingsMenuHandles {
     follow: CheckMenuItem<Wry>,
     check_update: MenuItem<Wry>,
     auto_start: CheckMenuItem<Wry>,
+    close_to_tray: CheckMenuItem<Wry>,
+    hide_dock_in_background: CheckMenuItem<Wry>,
+    destroy_webview_on_hide: CheckMenuItem<Wry>,
     restart: MenuItem<Wry>,
     notify_master: CheckMenuItem<Wry>,
     notify_death: CheckMenuItem<Wry>,
@@ -544,6 +603,19 @@ impl SettingsMenuHandles {
         self.check_update.set_text(labels.check_update.clone())?;
         self.auto_start.set_text(labels.auto_start.clone())?;
         self.auto_start.set_checked(settings.auto_start_backend)?;
+        let bg_sub_enabled = background_sub_items_enabled(settings);
+        self.close_to_tray.set_text(labels.close_to_tray.clone())?;
+        self.close_to_tray.set_checked(settings.close_to_tray)?;
+        self.hide_dock_in_background
+            .set_text(labels.hide_dock_in_background.clone())?;
+        self.hide_dock_in_background
+            .set_checked(settings.hide_dock_in_background)?;
+        self.hide_dock_in_background.set_enabled(bg_sub_enabled)?;
+        self.destroy_webview_on_hide
+            .set_text(labels.destroy_webview_on_hide.clone())?;
+        self.destroy_webview_on_hide
+            .set_checked(settings.destroy_webview_on_hide)?;
+        self.destroy_webview_on_hide.set_enabled(bg_sub_enabled)?;
         self.restart.set_text(labels.restart_backend.clone())?;
         self.notify_master.set_text(labels.notify_master.clone())?;
         self.notify_master.set_checked(settings.notify_enabled)?;
@@ -598,6 +670,9 @@ pub fn build_settings_menu(
     let (
         language,
         auto_start_backend,
+        close_to_tray_enabled,
+        hide_dock_enabled,
+        destroy_webview_enabled,
         notify_enabled,
         notify_scheduler_death,
         notify_task_complete,
@@ -608,6 +683,9 @@ pub fn build_settings_menu(
         (
             guard.language.clone(),
             guard.auto_start_backend,
+            guard.close_to_tray,
+            guard.hide_dock_in_background,
+            guard.destroy_webview_on_hide,
             guard.notify_enabled,
             guard.notify_scheduler_death,
             guard.notify_task_complete,
@@ -675,6 +753,31 @@ pub fn build_settings_menu(
         None::<&str>,
     )?;
     let sep_after_auto_start = PredefinedMenuItem::separator(app)?;
+    let close_to_tray = CheckMenuItem::with_id(
+        app,
+        "settings-close-to-tray",
+        labels.close_to_tray.clone(),
+        true,
+        close_to_tray_enabled,
+        None::<&str>,
+    )?;
+    let hide_dock_in_background = CheckMenuItem::with_id(
+        app,
+        "settings-hide-dock",
+        labels.hide_dock_in_background.clone(),
+        close_to_tray_enabled,
+        hide_dock_enabled,
+        None::<&str>,
+    )?;
+    let destroy_webview_on_hide = CheckMenuItem::with_id(
+        app,
+        "settings-destroy-webview",
+        labels.destroy_webview_on_hide.clone(),
+        close_to_tray_enabled,
+        destroy_webview_enabled,
+        None::<&str>,
+    )?;
+    let sep_after_background = PredefinedMenuItem::separator(app)?;
     let restart = MenuItem::with_id(
         app,
         "settings-restart-backend",
@@ -757,6 +860,10 @@ pub fn build_settings_menu(
         &sep_after_check,
         &auto_start,
         &sep_after_auto_start,
+        &close_to_tray,
+        &hide_dock_in_background,
+        &destroy_webview_on_hide,
+        &sep_after_background,
         &restart,
         &sep_after_restart,
         &notify_master,
@@ -792,6 +899,9 @@ pub fn build_settings_menu(
         follow,
         check_update,
         auto_start,
+        close_to_tray,
+        hide_dock_in_background,
+        destroy_webview_on_hide,
         restart,
         notify_master,
         notify_death,
@@ -864,6 +974,62 @@ mod tests {
         };
         assert!(should_auto_start(&on));
         assert!(!should_auto_start(&off));
+    }
+
+    #[test]
+    fn background_sub_items_enabled_tracks_close_to_tray() {
+        let on = ShellSettings {
+            close_to_tray: true,
+            ..Default::default()
+        };
+        let off = ShellSettings {
+            close_to_tray: false,
+            ..Default::default()
+        };
+        assert!(should_close_to_tray(&on));
+        assert!(background_sub_items_enabled(&on));
+        assert!(!should_close_to_tray(&off));
+        assert!(!background_sub_items_enabled(&off));
+    }
+
+    #[test]
+    fn handle_background_toggles_flip_and_persist() {
+        let _serial = SETTINGS_FILE_LOCK.lock().unwrap();
+        struct Restore {
+            path: std::path::PathBuf,
+            original: Option<String>,
+        }
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                match &self.original {
+                    Some(content) => {
+                        let _ = std::fs::write(&self.path, content);
+                    }
+                    None => {
+                        let _ = std::fs::remove_file(&self.path);
+                    }
+                }
+            }
+        }
+        let restore = Restore {
+            path: crate::shell_settings::settings_path(),
+            original: std::fs::read_to_string(crate::shell_settings::settings_path()).ok(),
+        };
+
+        let settings = Arc::new(Mutex::new(ShellSettings::default()));
+        let updated = handle_close_to_tray_click(&settings);
+        assert!(!updated.close_to_tray);
+        assert!(!crate::shell_settings::load().close_to_tray);
+
+        let updated = handle_hide_dock_click(&settings);
+        assert!(!updated.hide_dock_in_background);
+        assert!(!crate::shell_settings::load().hide_dock_in_background);
+
+        let updated = handle_destroy_webview_click(&settings);
+        assert!(!updated.destroy_webview_on_hide);
+        assert!(!crate::shell_settings::load().destroy_webview_on_hide);
+
+        drop(restore);
     }
 
     #[test]

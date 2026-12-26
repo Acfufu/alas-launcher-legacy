@@ -168,6 +168,12 @@ fn main() -> Result<()> {
     let setup_shell_settings = shell_settings.clone();
     #[cfg(target_os = "macos")]
     let run_shell_settings = shell_settings.clone();
+    #[cfg(target_os = "macos")]
+    let run_exit_settings = shell_settings.clone();
+    #[cfg(target_os = "macos")]
+    let window_gen = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    #[cfg(target_os = "macos")]
+    let run_window_gen = window_gen.clone();
 
     // Tray poll-wake channel slot: build_tray creates the sender inside the
     // setup closure, but todo 6's auto-start-off branch (Ready thread, run
@@ -185,27 +191,28 @@ fn main() -> Result<()> {
     let run_tray_refresh_slot = tray_refresh_slot.clone();
 
     info!("Starting Webview...");
-    tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![save_as, emu_list, emu_start, emu_stop, cleanup_get, cleanup_set])
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
+            #[cfg(target_os = "macos")]
+            show_main_window(app);
+            #[cfg(not(target_os = "macos"))]
             let _ = app
                 .get_webview_window("main")
                 .and_then(|w| w.set_focus().ok());
-        }))
+        }));
+    #[cfg(target_os = "macos")]
+    let builder = builder.manage(AppShellState {
+        backend: backend.clone(),
+        settings: shell_settings.clone(),
+        port,
+        window_gen: window_gen.clone(),
+    });
+    builder
         .setup(move |app| {
-            tauri::WebviewWindowBuilder::from_config(
-                app,
-                app.config()
-                    .app
-                    .windows
-                    .iter()
-                    .find(|w| w.label == "main")
-                    .unwrap(),
-            )?
-            .on_page_load(page_load_injector)
-            .build()?;
+            build_main_window(app.handle())?;
             #[cfg(target_os = "macos")]
             let tray_refresh: Option<std::sync::mpsc::Sender<()>> =
                 match crate::tray::build_tray(
@@ -323,6 +330,45 @@ fn main() -> Result<()> {
                         if let Some(handles) = &menu_handles {
                             if let Err(e) = handles.apply_auto_start(&updated) {
                                 warn!("settings menu auto-start re-check failed: {e}");
+                            }
+                        }
+                    }
+                    "settings-close-to-tray" => {
+                        let updated =
+                            crate::shell_menu::handle_close_to_tray_click(&menu_shell_settings);
+                        let labels = crate::menu_model::shell_menu_labels(
+                            &updated
+                                .resolved_language(crate::deploy_config::language().as_deref()),
+                        );
+                        if let Some(handles) = &menu_handles {
+                            if let Err(e) = handles.apply_labels(&labels, &updated) {
+                                warn!("settings menu close-to-tray re-check failed: {e}");
+                            }
+                        }
+                    }
+                    "settings-hide-dock" => {
+                        let updated =
+                            crate::shell_menu::handle_hide_dock_click(&menu_shell_settings);
+                        let labels = crate::menu_model::shell_menu_labels(
+                            &updated
+                                .resolved_language(crate::deploy_config::language().as_deref()),
+                        );
+                        if let Some(handles) = &menu_handles {
+                            if let Err(e) = handles.apply_labels(&labels, &updated) {
+                                warn!("settings menu hide-dock re-check failed: {e}");
+                            }
+                        }
+                    }
+                    "settings-destroy-webview" => {
+                        let updated =
+                            crate::shell_menu::handle_destroy_webview_click(&menu_shell_settings);
+                        let labels = crate::menu_model::shell_menu_labels(
+                            &updated
+                                .resolved_language(crate::deploy_config::language().as_deref()),
+                        );
+                        if let Some(handles) = &menu_handles {
+                            if let Err(e) = handles.apply_labels(&labels, &updated) {
+                                warn!("settings menu destroy-webview re-check failed: {e}");
                             }
                         }
                     }
@@ -625,7 +671,22 @@ fn main() -> Result<()> {
                         }
                     });
                 }
-                tauri::RunEvent::ExitRequested { .. } => {
+                tauri::RunEvent::ExitRequested { code, api, .. } => {
+                    // When destroy_webview_on_hide tears down the last window
+                    // (`main`), Tauri emits ExitRequested with `code: None`.
+                    // Programmatic exits (tray quit, Ctrl-C, splash close,
+                    // close_to_tray=false) pass `Some(0)` and fall through.
+                    #[cfg(target_os = "macos")]
+                    if code.is_none()
+                        && crate::shell_menu::should_close_to_tray(
+                            &run_exit_settings.lock().unwrap(),
+                        )
+                    {
+                        info!("Last window closed with close_to_tray enabled; staying alive");
+                        api.prevent_exit();
+                        return;
+                    }
+                    let _ = (code, api);
                     info!("Webview closed, shutting down backend...");
                     // Stop the tray poll thread BEFORE terminating the backend:
                     // it must never set_menu on a disposed tray (Metis MAJOR-4).
@@ -639,7 +700,43 @@ fn main() -> Result<()> {
                     info!("App exiting, final backend cleanup...");
                     crate::child_process::cleanup_for_exit(&tray_stop, &tray_poll_handle, &backend);
                 }
-                tauri::RunEvent::WindowEvent { label, event: tauri::WindowEvent::CloseRequested { .. }, .. } => {
+                #[cfg(target_os = "macos")]
+                tauri::RunEvent::Reopen {
+                    has_visible_windows, ..
+                } => {
+                    if !has_visible_windows && app_handle.get_webview_window("splash").is_none() {
+                        show_main_window(app_handle);
+                    }
+                }
+                tauri::RunEvent::WindowEvent {
+                    label,
+                    event: tauri::WindowEvent::CloseRequested { api, .. },
+                    ..
+                } => {
+                    #[cfg(target_os = "macos")]
+                    {
+                        if label == "main" {
+                            let (close_to_tray, hide_dock, destroy_webview) = {
+                                let guard = run_exit_settings.lock().unwrap();
+                                (
+                                    guard.close_to_tray,
+                                    guard.hide_dock_in_background,
+                                    guard.destroy_webview_on_hide,
+                                )
+                            };
+                            if close_to_tray {
+                                api.prevent_close();
+                                close_main_to_background(
+                                    app_handle,
+                                    &run_window_gen,
+                                    hide_dock,
+                                    destroy_webview,
+                                );
+                                return;
+                            }
+                        }
+                    }
+                    let _ = api;
                     info!("Window {} closed", label);
                     app_handle.exit(0);
                 }
@@ -751,6 +848,151 @@ fn save_as(app_handle: tauri::AppHandle, filename: &str, data: &str) {    match 
             error!("Failed to decode file content: {:?}", e);
         }
     }
+}
+
+/// Shared state for macOS dynamic activation-policy transitions and on-demand
+/// recreation of the destroyed `main` WebView.
+#[cfg(target_os = "macos")]
+pub(crate) struct AppShellState {
+    backend: Arc<BackendLifecycle>,
+    settings: Arc<std::sync::Mutex<crate::shell_settings::ShellSettings>>,
+    port: u16,
+    window_gen: Arc<std::sync::atomic::AtomicU64>,
+}
+
+/// Build the `main` WebView from `tauri.conf.json` (`create: false`) with
+/// `page_load_injector` attached. Reused by startup and reopen-after-destroy.
+pub(crate) fn build_main_window(app: &tauri::AppHandle) -> tauri::Result<WebviewWindow> {
+    let config = app
+        .config()
+        .app
+        .windows
+        .iter()
+        .find(|w| w.label == "main")
+        .expect("main window config must exist in tauri.conf.json");
+    tauri::WebviewWindowBuilder::from_config(app, config)?
+        .on_page_load(page_load_injector)
+        .build()
+}
+
+/// Pure: decide whether an already-existing `main` window needs navigation
+/// before being shown again.
+/// - When the backend is Running, preserve an active WebUI page (keep tabs and
+///   scroll position); navigate only if the URL is missing or still points at
+///   `about:blank` / a `data:` page.
+/// - When the backend is not Running, keep an existing `data:text/html` status
+///   or error page (e.g. a background update-restart failure); navigate if the
+///   window is still on `about:blank` or an old WebUI URL.
+#[cfg(target_os = "macos")]
+fn should_navigate_existing_main(
+    status: crate::backend::BackendStatus,
+    current_url: Option<&str>,
+    port: u16,
+) -> bool {
+    let Some(url) = current_url else {
+        return true;
+    };
+    match status {
+        crate::backend::BackendStatus::Running => {
+            let prefix = crate::backend::webui_url(port);
+            let origin = prefix.trim_end_matches('/');
+            !(url == origin || url.starts_with(&format!("{origin}/")))
+        }
+        crate::backend::BackendStatus::Stopped | crate::backend::BackendStatus::Initializing => {
+            !url.starts_with("data:text/html")
+        }
+    }
+}
+
+/// Restore the app to Regular activation policy (Dock + Cmd+Tab + top menu
+/// bar), recreate or reuse the `main` WebView, navigate if needed, and bring
+/// it to focus. Safe to call from any thread — dispatches onto the main loop.
+#[cfg(target_os = "macos")]
+pub(crate) fn show_main_window(app: &tauri::AppHandle) {
+    let Some(state) = app.try_state::<AppShellState>() else {
+        warn!("show_main_window skipped: AppShellState unavailable");
+        return;
+    };
+    let backend = state.backend.clone();
+    let settings = state.settings.clone();
+    let port = state.port;
+    let window_gen = state.window_gen.clone();
+    // Invalidate any queued hide/destroy/Accessory transition before we
+    // enqueue the restore.
+    window_gen.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+    let app_handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Err(e) = app_handle.set_activation_policy(tauri::ActivationPolicy::Regular) {
+            warn!("set_activation_policy Regular failed: {e}");
+        }
+        let status = backend.status();
+        let window = match app_handle.get_webview_window("main") {
+            Some(existing) => {
+                let current_url = existing.url().ok().map(|u| u.to_string());
+                if should_navigate_existing_main(status, current_url.as_deref(), port) {
+                    let labels = crate::tray::load_control_labels(&settings);
+                    let target = crate::tray::main_page_url(status, port, &labels);
+                    if let Err(e) = existing.navigate(target) {
+                        warn!("Failed to navigate existing main window: {e}");
+                    }
+                }
+                existing
+            }
+            None => match build_main_window(&app_handle) {
+                Ok(rebuilt) => {
+                    let labels = crate::tray::load_control_labels(&settings);
+                    let target = crate::tray::main_page_url(status, port, &labels);
+                    if let Err(e) = rebuilt.navigate(target) {
+                        warn!("Failed to navigate rebuilt main window: {e}");
+                    }
+                    rebuilt
+                }
+                Err(e) => {
+                    warn!("Failed to rebuild main window: {e}");
+                    return;
+                }
+            },
+        };
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+    });
+}
+
+/// Move the `main` window into the menu-bar background: hide immediately, then
+/// (unless a newer show invalidated this generation) optionally destroy the
+/// WebView and switch activation policy to Accessory when no splash window is
+/// visible.
+#[cfg(target_os = "macos")]
+fn close_main_to_background(
+    app: &tauri::AppHandle,
+    window_gen: &Arc<std::sync::atomic::AtomicU64>,
+    hide_dock: bool,
+    destroy_webview: bool,
+) {
+    let my_gen = window_gen.fetch_add(1, std::sync::atomic::Ordering::AcqRel) + 1;
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.hide();
+    }
+    let app_bg = app.clone();
+    let gen_bg = window_gen.clone();
+    let _ = app.run_on_main_thread(move || {
+        if gen_bg.load(std::sync::atomic::Ordering::Acquire) != my_gen {
+            return;
+        }
+        if destroy_webview {
+            if let Some(window) = app_bg.get_webview_window("main") {
+                if let Err(e) = window.destroy() {
+                    warn!("Failed to destroy main window: {e}");
+                }
+            }
+        }
+        if hide_dock && app_bg.get_webview_window("splash").is_none() {
+            if let Err(e) = app_bg.set_activation_policy(tauri::ActivationPolicy::Accessory) {
+                warn!("set_activation_policy Accessory failed: {e}");
+            }
+        }
+    });
 }
 
 fn page_load_injector(webview: WebviewWindow, payload: PageLoadPayload<'_>) {
@@ -865,4 +1107,54 @@ pub(crate) fn text_to_splash(s: &str) -> String {
 
     let b64 = BASE64_STANDARD.encode(html.as_bytes());
     format!("data:text/html;charset=utf-8;base64,{}", b64)
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::*;
+    use crate::backend::BackendStatus;
+
+    #[test]
+    fn should_navigate_existing_main_preserves_running_webui_and_data_pages() {
+        assert!(!should_navigate_existing_main(
+            BackendStatus::Running,
+            Some("http://127.0.0.1:22267/settings"),
+            22267,
+        ));
+        assert!(should_navigate_existing_main(
+            BackendStatus::Running,
+            Some("about:blank"),
+            22267,
+        ));
+        assert!(should_navigate_existing_main(
+            BackendStatus::Running,
+            Some("data:text/html;charset=utf-8;base64,AAAA"),
+            22267,
+        ));
+        assert!(should_navigate_existing_main(
+            BackendStatus::Running,
+            Some("http://127.0.0.1:222670/foo"),
+            22267,
+        ));
+        assert!(should_navigate_existing_main(
+            BackendStatus::Running,
+            None,
+            22267,
+        ));
+        assert!(!should_navigate_existing_main(
+            BackendStatus::Stopped,
+            Some("data:text/html;charset=utf-8;base64,AAAA"),
+            22267,
+        ));
+        assert!(should_navigate_existing_main(
+            BackendStatus::Stopped,
+            Some("about:blank"),
+            22267,
+        ));
+        assert!(should_navigate_existing_main(
+            BackendStatus::Stopped,
+            Some("http://127.0.0.1:22267/"),
+            22267,
+        ));
+    }
 }

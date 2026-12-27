@@ -38,3 +38,6 @@ DerivedData/
 Alas.xcodeproj/
 Support/Alas-Info.plist
 Support/AlasDev-Info.plist
+
+# Local working artifacts (drafts, review tables)
+work/

@@ -124,4 +124,8 @@ jobs:
       - name: Xcode build (unsigned)
         run: |
           xcodebuild -project Alas.xcodeproj -scheme Alas -configuration Debug \
-            -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO build
+            -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO \
+            -derivedDataPath build/ci-derived build
+
+      - name: Localization catalog gate
+        run: python3 scripts/check_localization.py build/ci-derived

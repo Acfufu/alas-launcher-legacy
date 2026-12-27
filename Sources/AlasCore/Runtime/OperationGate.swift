@@ -98,7 +98,7 @@ public actor OperationGate {
         }
         let deadline = handle.deadline
         let clock = now
-        let watchdog = Task {
+        let watchdog = Task.detached {
             let remaining = deadline.timeIntervalSince(clock())
             if remaining > 0 {
                 try? await Task.sleep(nanoseconds: UInt64(remaining * 1_000_000_000))

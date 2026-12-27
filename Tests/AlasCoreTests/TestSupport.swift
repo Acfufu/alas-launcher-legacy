@@ -406,6 +406,7 @@ enum FakeBridgeModule {
 import json
 import os
 import signal
+import socketserver
 import sys
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -458,6 +459,16 @@ with open(os.path.join(os.getcwd(), "bridge_pgid.txt"), "w", encoding="utf-8") a
     fh.write(str(os.getpgrp()))
 
 
+class FastHTTPServer(ThreadingHTTPServer):
+    # HTTPServer.server_bind calls socket.getfqdn(), which can block for
+    # seconds on slow-DNS hosts (CI runners) before the port is listening.
+    def server_bind(self):
+        socketserver.TCPServer.server_bind(self)
+        host, port = self.server_address[:2]
+        self.server_name = host
+        self.server_port = port
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -503,7 +514,7 @@ if MODE == "no_health":
     while True:
         time.sleep(1)
 
-server = ThreadingHTTPServer((HOST, PORT), Handler)
+server = FastHTTPServer((HOST, PORT), Handler)
 print("fake bridge listening on %s:%s" % (HOST, PORT), flush=True)
 try:
     server.serve_forever()

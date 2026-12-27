@@ -7921,6 +7921,28 @@
         }
       }
     },
+    "Show %lld more": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "他 %lld 件"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "还有 %lld 条"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "還有 %lld 條"
+          }
+        }
+      }
+    },
     "Show Main Window": {
       "localizations": {
         "ja": {

@@ -430,6 +430,7 @@ struct OverviewView: View {
                 emptyText: "No waiting tasks"
             )
         }
+        .frame(height: 340)
     }
 
     private func taskColumn(
@@ -458,45 +459,14 @@ struct OverviewView: View {
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.vertical, 8)
+                Spacer(minLength: 0)
             } else {
-                VStack(alignment: .leading, spacing: 8) {
-                    ForEach(Array(tasks.enumerated()), id: \.offset) { _, task in
-                        taskRow(task, tint: tint)
-                    }
-                }
+                TaskLane(tasks: tasks, tint: tint) { model.localizedTaskName($0) }
             }
-            Spacer(minLength: 0)
         }
         .padding(14)
-        .frame(maxWidth: .infinity, minHeight: 190, alignment: .topLeading)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
         .glassEffect(.regular, in: .rect(cornerRadius: 16))
-    }
-
-    private func taskRow(_ task: SchedulerTask, tint: Color) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 6) {
-                Circle()
-                    .fill(tint)
-                    .frame(width: 6, height: 6)
-                Text(model.localizedTaskName(task.command))
-                    .font(.callout.weight(.medium))
-                    .lineLimit(1)
-                Spacer(minLength: 4)
-                Text(task.command)
-                    .font(.caption2)
-                    .foregroundStyle(.tertiary)
-                    .lineLimit(1)
-            }
-            if !task.nextRun.isEmpty {
-                Text(task.nextRun)
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-        }
-        .padding(8)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 9))
     }
 
     // MARK: Helpers
@@ -567,4 +537,106 @@ struct OverviewView: View {
         default: return .primary
         }
     }
+}
+
+private struct TaskLane: View {
+    let tasks: [SchedulerTask]
+    let tint: Color
+    let displayName: (String) -> String
+
+    @State private var rowMinY: [Int: CGFloat] = [:]
+    @State private var scroll = TaskLaneScrollMetrics()
+
+    private static let contentSpace = "task-lane-content"
+    private static let bottomAnchor = "task-lane-bottom"
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            VStack(alignment: .leading, spacing: 10) {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(Array(tasks.enumerated()), id: \.offset) { index, task in
+                            taskRow(task, tint: tint, displayName: displayName)
+                                .onGeometryChange(for: CGFloat.self) { geometry in
+                                    geometry.frame(in: .named(Self.contentSpace)).minY
+                                } action: { rowMinY[index] = $0 }
+                        }
+                        Color.clear
+                            .frame(height: 1)
+                            .id(Self.bottomAnchor)
+                    }
+                }
+                .coordinateSpace(name: Self.contentSpace)
+                .scrollBounceBehavior(.basedOnSize)
+                .onScrollGeometryChange(for: TaskLaneScrollMetrics.self) { geometry in
+                    TaskLaneScrollMetrics(
+                        offset: geometry.contentOffset.y,
+                        viewport: geometry.containerSize.height,
+                        content: geometry.contentSize.height
+                    )
+                } action: { _, metrics in
+                    scroll = metrics
+                }
+                moreButton(proxy)
+            }
+        }
+        .onChange(of: tasks) { _, _ in
+            rowMinY = [:]
+        }
+    }
+
+    private var hiddenBelow: Int {
+        let bottom = scroll.offset + scroll.viewport
+        guard scroll.viewport > 0, scroll.content > scroll.viewport + 1 else { return 0 }
+        return rowMinY.values.filter { $0 > bottom + 0.5 }.count
+    }
+
+    private func taskRow(_ task: SchedulerTask, tint: Color, displayName: (String) -> String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(tint)
+                    .frame(width: 6, height: 6)
+                Text(displayName(task.command))
+                    .font(.callout.weight(.medium))
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                Text(task.command)
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(1)
+            }
+            if !task.nextRun.isEmpty {
+                Text(task.nextRun)
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+        }
+        .padding(8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 9))
+    }
+
+    private func moreButton(_ proxy: ScrollViewProxy) -> some View {
+        let hidden = hiddenBelow
+        return Button {
+            proxy.scrollTo(Self.bottomAnchor, anchor: .bottom)
+        } label: {
+            Text("Show \(hidden) more")
+                .font(.caption.weight(.medium))
+                .foregroundStyle(tint)
+                .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.plain)
+        .opacity(hidden > 0 ? 1 : 0)
+        .disabled(hidden == 0)
+        .accessibilityHidden(hidden == 0)
+    }
+}
+
+private struct TaskLaneScrollMetrics: Equatable {
+    var offset: CGFloat = 0
+    var viewport: CGFloat = 0
+    var content: CGFloat = 0
 }

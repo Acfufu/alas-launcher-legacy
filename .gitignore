@@ -28,3 +28,13 @@ probe/out/
 # Local security audit report (contains exploit paths; not published to the public repo)
 deepsec-security-report.html
 __pycache__/
+python-env/.venv/
+
+# SwiftPM / Xcode (generated locally and in CI)
+.build/
+.swiftpm/
+build/
+DerivedData/
+Alas.xcodeproj/
+Support/Alas-Info.plist
+Support/AlasDev-Info.plist

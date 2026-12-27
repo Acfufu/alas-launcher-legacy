@@ -1,0 +1,559 @@
+import AppKit
+import Foundation
+import ServiceManagement
+import UserNotifications
+import AlasCore
+
+// MARK: - Thread-safe helpers shared with AlasCore actors
+
+/// Thread-safe box carrying the live `AppSettings` value into the
+/// `@Sendable` settings providers of `EmulatorFleet` / `LogRetentionService`.
+/// Kept in sync by `AppModel.updateSettings` so actor reads never hit disk or
+/// touch the main actor.
+final class LiveSettingsBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: AppSettings
+
+    init(_ initial: AppSettings) {
+        self.value = initial
+    }
+
+    func get() -> AppSettings {
+        lock.lock()
+        defer { lock.unlock() }
+        return value
+    }
+
+    func set(_ newValue: AppSettings) {
+        lock.lock()
+        self.value = newValue
+        lock.unlock()
+    }
+}
+
+/// Forwards OnePush relay requests to the *current* `BridgeClient` (the hub is
+/// constructed once at launch, before any engine session exists).
+final class RelayRouter: OnePushRelaySending, @unchecked Sendable {
+    private let lock = NSLock()
+    private var client: BridgeClient?
+
+    func update(_ client: BridgeClient?) {
+        lock.lock()
+        self.client = client
+        lock.unlock()
+    }
+
+    private func current() -> BridgeClient? {
+        lock.lock()
+        defer { lock.unlock() }
+        return client
+    }
+
+    func sendRelay(_ request: NotifyRequest) async throws -> NotifyResponse {
+        guard let client = current() else {
+            throw BridgeClientError.offline("Bridge is offline")
+        }
+        return try await client.sendRelay(request)
+    }
+}
+
+// MARK: - AppModel Phase 2 integration (P2-1 .. P2-5)
+
+@MainActor
+extension AppModel {
+    // MARK: Lifecycle
+
+    /// Starts the emulator monitor, log-retention scheduler, notification hub
+    /// feed and refreshes local integration state. Idempotent.
+    func startPhase2Services() {
+        guard !phase2Started else { return }
+        phase2Started = true
+        settingsBox.set(settings)
+        refreshMCPConfig()
+        refreshLoginItemStatus()
+        startEmulatorMonitoring()
+        Task { [weak self] in
+            guard let self else { return }
+            await self.syncSelfHealWithTier()
+            await self.logRetention.start()
+            await self.refreshNotificationAuthorization(requestIfNeeded: self.settings.notifyEnabled)
+            await self.refreshFleet()
+        }
+    }
+
+    /// Called from `shutdown()` (engine stop / quit) to cancel background loops.
+    func stopPhase2Services() {
+        fleetStateTask?.cancel()
+        fleetStateTask = nil
+        fleetEventTask?.cancel()
+        fleetEventTask = nil
+        fleetRefreshTask?.cancel()
+        fleetRefreshTask = nil
+        phase2Started = false
+        Task { [weak self] in
+            await self?.emulatorFleet.stopSelfHeal()
+            await self?.logRetention.stop()
+        }
+    }
+
+    private func startEmulatorMonitoring() {
+        fleetStateTask?.cancel()
+        fleetStateTask = Task { [weak self] in
+            guard let self else { return }
+            let stream = await self.emulatorFleet.stateUpdates()
+            for await snapshot in stream {
+                if Task.isCancelled { break }
+                self.fleetSnapshot = snapshot
+            }
+        }
+        fleetEventTask?.cancel()
+        fleetEventTask = Task { [weak self] in
+            guard let self else { return }
+            let stream = await self.emulatorFleet.eventUpdates()
+            for await event in stream {
+                if Task.isCancelled { break }
+                await self.handleFleetEvent(event)
+            }
+        }
+        fleetRefreshTask?.cancel()
+        fleetRefreshTask = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self else { break }
+                await self.refreshFleet()
+                do {
+                    try await Task.sleep(for: .seconds(15))
+                } catch {
+                    break
+                }
+            }
+        }
+    }
+
+    // MARK: P2-1 Emulators
+
+    /// Refresh the fleet snapshot (read-only `ps` scan + adb probes, actor-side
+    /// so the main thread never blocks).
+    func refreshFleet() async {
+        let snapshot = await emulatorFleet.refresh()
+        fleetSnapshot = snapshot
+    }
+
+    /// Start or stop the self-heal poller strictly according to the persisted
+    /// control tier: it may only run when `tier == selfheal`.
+    func syncSelfHealWithTier() async {
+        let tier = ControlTier(settings.emulatorControlTier)
+        if tier == .selfheal {
+            await emulatorFleet.startSelfHeal()
+            selfHealActive = true
+        } else {
+            await emulatorFleet.stopSelfHeal()
+            selfHealActive = false
+        }
+    }
+
+    func startEmulator(avd: String, headless: Bool) async {
+        guard fleetActionInFlight == nil else { return }
+        fleetActionInFlight = avd
+        fleetActionError = nil
+        defer { fleetActionInFlight = nil }
+        do {
+            _ = try await emulatorFleet.start(avd: avd, headless: headless)
+        } catch {
+            fleetActionError = "Start \(avd) failed: \(Self.describe(error))"
+        }
+        await refreshFleet()
+    }
+
+    func stopEmulator(avd: String) async {
+        guard fleetActionInFlight == nil else { return }
+        fleetActionInFlight = avd
+        fleetActionError = nil
+        defer { fleetActionInFlight = nil }
+        do {
+            try await emulatorFleet.stop(avd: avd)
+        } catch {
+            fleetActionError = "Stop \(avd) failed: \(Self.describe(error))"
+        }
+        await refreshFleet()
+    }
+
+    func switchEmulatorMode(avd: String, to targetHeadless: Bool) async {
+        guard fleetActionInFlight == nil else { return }
+        fleetActionInFlight = avd
+        fleetActionError = nil
+        defer { fleetActionInFlight = nil }
+        do {
+            try await emulatorFleet.switchMode(avd: avd, to: targetHeadless)
+        } catch {
+            fleetActionError =
+                "Switch \(avd) to \(targetHeadless ? "headless" : "windowed") failed: \(Self.describe(error))"
+        }
+        await refreshFleet()
+    }
+
+    private func handleFleetEvent(_ event: EmuEvent) async {
+        lastFleetEvent = event
+        let intents = await notificationHub.handleEmulatorEvent(event, settings: settings)
+        if !intents.isEmpty {
+            await relayIfEnabled(intents)
+        }
+    }
+
+    // MARK: P2-2 Log retention
+
+    func cleanLogsNow() async {
+        guard !logRetentionBusy else { return }
+        logRetentionBusy = true
+        logRetentionError = nil
+        defer { logRetentionBusy = false }
+        let plan = await logRetention.plan()
+        let report = await logRetention.cleanNow()
+        logRetentionLastReport = report
+        logRetentionLastPreservedCount = max(0, plan.scannedEntries.count - report.deletedCount)
+        if !report.failedPaths.isEmpty {
+            logRetentionError = "\(report.failedPaths.count) item(s) could not be deleted"
+        }
+    }
+
+    func syncLogRetentionBudgets() {
+        let days = settings.logRetentionDays
+        let gb = settings.logSizeLimitGB
+        Task { [weak self] in
+            await self?.logRetention.updateBudgets(days: days, sizeLimitGB: gb)
+        }
+    }
+
+    /// Human-readable byte formatter shared by the retention UI.
+    static func formatBytes(_ bytes: UInt64) -> String {
+        ByteCountFormatter.string(fromByteCount: Int64(min(bytes, UInt64(Int64.max))), countStyle: .file)
+    }
+
+    // MARK: P2-3 Notifications
+
+    func observeSchedulerForNotifications(_ snapshot: SchedulerSnapshot) async {
+        let observation = SchedulerObservation(
+            alive: snapshot.alive,
+            lifecycleState: snapshot.state,
+            backendRunning: isBridgeRunning,
+            gatesOK: true,
+            instanceName: snapshot.name
+        )
+        let deathIntents = await notificationHub.observeScheduler(observation, settings: settings)
+        var states: [NotificationTaskState] = []
+        if let current = snapshot.current {
+            states.append(NotificationTaskState(name: current.command, command: current.command, nextRun: current.nextRun))
+        }
+        for task in snapshot.pending + snapshot.waiting {
+            states.append(NotificationTaskState(name: task.command, command: task.command, nextRun: task.nextRun))
+        }
+        let taskIntents = await notificationHub.observeTasks(states, settings: settings)
+        let intents = deathIntents + taskIntents
+        if !intents.isEmpty {
+            await relayIfEnabled(intents)
+        }
+    }
+
+    func observeStatusEventForNotifications(state: Int, alive: Bool, instanceName: String) async {
+        let observation = SchedulerObservation(
+            alive: alive,
+            lifecycleState: state,
+            backendRunning: true,
+            gatesOK: true,
+            instanceName: instanceName
+        )
+        let intents = await notificationHub.observeScheduler(observation, settings: settings)
+        if !intents.isEmpty {
+            await relayIfEnabled(intents)
+        }
+    }
+
+    func refreshNotificationAuthorization(requestIfNeeded: Bool) async {
+        let status: UNAuthorizationStatus
+        if requestIfNeeded {
+            status = await notificationPresenter.ensureAuthorization()
+        } else {
+            status = await notificationPresenter.refreshAuthorizationStatus()
+        }
+        notificationAuthorization = SystemNotificationPresenter.label(for: status)
+    }
+
+    /// Relay intents through the bridge using the instance's
+    /// `Alas.Error.OnePushConfig`. An empty/unconfigured provider yields an
+    /// honest skipped outcome (never an error) from `NotificationHub.relay`.
+    func relayIfEnabled(_ intents: [NotificationIntent]) async {
+        guard settings.notifyEnabled, settings.notifyOnepush, !intents.isEmpty else { return }
+        let configText = await fetchOnePushConfigText()
+        let deliveries = await notificationHub.relay(
+            intents: intents,
+            settings: settings,
+            onepushConfigText: configText,
+            instance: selectedInstance
+        )
+        if !deliveries.isEmpty {
+            lastRelayDeliveries = deliveries
+        }
+    }
+
+    func fetchOnePushConfigText() async -> String? {
+        if let configResponse,
+           let text = Self.onePushConfigText(from: configResponse.config) {
+            return text
+        }
+        guard let client else { return nil }
+        if let response = try? await client.getConfig(instance: selectedInstance) {
+            return Self.onePushConfigText(from: response.config)
+        }
+        return nil
+    }
+
+    static func onePushConfigText(from config: [String: JSONValue]) -> String? {
+        config["Alas"]?["Error"]?["OnePushConfig"]?.stringValue
+    }
+
+    // MARK: P2-4 Instances
+
+    func createInstance(name: String) async -> String? {
+        guard let client else { return "Bridge is offline" }
+        let trimmed = InstanceNameValidator.normalized(name)
+        if let error = InstanceNameValidator.validate(trimmed) { return error }
+        instancesBusy = true
+        defer { instancesBusy = false }
+        do {
+            _ = try await client.createInstance(name: trimmed)
+            await refreshInstances()
+            instancesActionMessage = "Created instance \(trimmed)"
+            return nil
+        } catch {
+            return Self.describe(error)
+        }
+    }
+
+    func renameInstance(_ name: String, to newName: String) async -> String? {
+        guard let client else { return "Bridge is offline" }
+        if InstanceNameValidator.isProtected(name) {
+            return "template is read-only"
+        }
+        let trimmed = InstanceNameValidator.normalized(newName)
+        if let error = InstanceNameValidator.validate(trimmed) { return error }
+        instancesBusy = true
+        defer { instancesBusy = false }
+        do {
+            _ = try await client.renameInstance(name: name, to: trimmed)
+            if selectedInstance == name { selectedInstance = trimmed }
+            await refreshInstances()
+            await refreshScheduler()
+            instancesActionMessage = "Renamed \(name) to \(trimmed)"
+            return nil
+        } catch {
+            return Self.describe(error)
+        }
+    }
+
+    func deleteInstance(_ name: String) async -> String? {
+        guard let client else { return "Bridge is offline" }
+        if InstanceNameValidator.isProtected(name) {
+            return "template is read-only"
+        }
+        instancesBusy = true
+        defer { instancesBusy = false }
+        do {
+            _ = try await client.deleteInstance(name: name)
+            if selectedInstance == name {
+                selectedInstance = instances.contains(where: { $0.name == "alas" }) ? "alas" : ""
+            }
+            await refreshInstances()
+            await refreshScheduler()
+            instancesActionMessage = "Deleted instance \(name)"
+            return nil
+        } catch {
+            return Self.describe(error)
+        }
+    }
+
+    /// Fetch + save one instance's config as JSON via `NSSavePanel`.
+    func exportInstance(_ name: String) async -> String {
+        guard let client else { return "Bridge is offline" }
+        do {
+            let json = try await client.exportInstance(name: name)
+            let panel = NSSavePanel()
+            panel.title = "Export instance \(name)"
+            panel.nameFieldStringValue = "\(name).json"
+            panel.canCreateDirectories = true
+            panel.isExtensionHidden = false
+            let response = panel.runModal()
+            guard response == .OK, let url = panel.url else {
+                return "Export cancelled"
+            }
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            let data = try encoder.encode(JSONValue.object(json))
+            try data.write(to: url, options: .atomic)
+            return "Exported \(name) to \(url.path)"
+        } catch {
+            return "Export failed: \(Self.describe(error))"
+        }
+    }
+
+    func importInstance(
+        name: String,
+        config: [String: JSONValue],
+        overwrite: Bool,
+        clearSerial: Bool
+    ) async -> String? {
+        guard let client else { return "Bridge is offline" }
+        let trimmed = InstanceNameValidator.normalized(name)
+        if let error = InstanceNameValidator.validate(trimmed) { return error }
+        instancesBusy = true
+        defer { instancesBusy = false }
+        do {
+            let response = try await client.importInstance(
+                name: trimmed,
+                config: config,
+                overwrite: overwrite,
+                clearSerial: clearSerial
+            )
+            await refreshInstances()
+            var notes: [String] = []
+            if response.overwritten { notes.append("existing config overwritten") }
+            if clearSerial { notes.append("emulator serial cleared") }
+            instancesActionMessage = notes.isEmpty
+                ? "Imported \(trimmed)"
+                : "Imported \(trimmed) (\(notes.joined(separator: ", ")))"
+            return nil
+        } catch {
+            return Self.describe(error)
+        }
+    }
+
+    // MARK: P2-5 MCP / login item / shortcuts
+
+    var bundledMCPServerPath: String? {
+        Bundle.main.url(forResource: "mcp_server", withExtension: "py", subdirectory: "mcp")?.path
+    }
+
+    func refreshMCPConfig() {
+        let serverPath = bundledMCPServerPath ?? "<Resources/mcp/mcp_server.py missing from bundle>"
+        mcpConfigText = MCPClientConfig.configurationJSON(
+            serverPath: serverPath,
+            runtimeJSONPath: paths.runtimeFile.path
+        )
+    }
+
+    func copyMCPConfigToPasteboard() {
+        refreshMCPConfig()
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString(mcpConfigText, forType: .string)
+        mcpConfigCopied = true
+        let token = UUID()
+        mcpCopyResetToken = token
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            guard let self, self.mcpCopyResetToken == token else { return }
+            self.mcpConfigCopied = false
+        }
+    }
+
+    func refreshLoginItemStatus() {
+        loginItemStatus = Self.describeLoginItemStatus(SMAppService.mainApp.status)
+    }
+
+    func setLaunchAtLogin(_ enabled: Bool) {
+        let service = SMAppService.mainApp
+        loginItemError = nil
+        do {
+            if enabled {
+                if service.status != .enabled {
+                    try service.register()
+                }
+            } else {
+                if service.status == .enabled || service.status == .requiresApproval {
+                    try service.unregister()
+                }
+            }
+            updateSettings { $0.launchAtLogin = enabled }
+        } catch {
+            loginItemError = Self.describe(error)
+        }
+        refreshLoginItemStatus()
+    }
+
+    static func describeLoginItemStatus(_ status: SMAppService.Status) -> String {
+        switch status {
+        case .notRegistered: return "Not registered"
+        case .enabled: return "Enabled"
+        case .requiresApproval: return "Requires approval in System Settings → General → Login Items"
+        case .notFound: return "Not found"
+        @unknown default: return "Unknown"
+        }
+    }
+
+    func clearCurrentLogView() {
+        logStore.clear()
+        logClearRequestToken &+= 1
+    }
+
+    func manualRefresh() async {
+        await refreshAll()
+        await refreshFleet()
+        refreshLoginItemStatus()
+        refreshLocalUpdateInfo()
+    }
+
+    func navigate(to target: NotificationViewTarget) {
+        switch target {
+        case .overview:
+            selectedSection = .overview
+        case .emulators:
+            selectedSection = .emulators
+        }
+        AppDelegateBridge.showMainWindow()
+    }
+
+    /// `⌘Q` confirmation + safe shutdown: asks before stopping a running
+    /// engine/bridge, then lets `AppDelegate.applicationShouldTerminate` stop
+    /// the bridge cleanly through `BridgeSupervisor`.
+    func confirmAndQuit() {
+        let active = isBridgeRunning || phase.isBusy || instances.contains { $0.alive }
+        if active {
+            let alert = NSAlert()
+            alert.messageText = "Quit Alas?"
+            alert.informativeText = "The engine and bridge will be stopped cleanly before quitting."
+            alert.alertStyle = .warning
+            alert.addButton(withTitle: "Quit")
+            alert.addButton(withTitle: "Cancel")
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
+        }
+        NSApp.terminate(nil)
+    }
+
+    // MARK: Settings change fan-out
+
+    /// Applies live setting changes to Phase 2 services (called by
+    /// `AppModel.updateSettings` after persisting).
+    func handlePhase2SettingsChanged(previous: AppSettings, updated: AppSettings) {
+        if updated.emulatorControlTier != previous.emulatorControlTier {
+            Task { [weak self] in
+                await self?.syncSelfHealWithTier()
+                await self?.refreshFleet()
+            }
+        }
+        if updated.emulatorDefaultHeadless != previous.emulatorDefaultHeadless
+            || updated.emulatorQuickSwitch != previous.emulatorQuickSwitch {
+            Task { [weak self] in await self?.refreshFleet() }
+        }
+        if updated.logRetentionDays != previous.logRetentionDays
+            || updated.logSizeLimitGB != previous.logSizeLimitGB {
+            Task { [weak self] in
+                await self?.logRetention.updateBudgets(
+                    days: updated.logRetentionDays,
+                    sizeLimitGB: updated.logSizeLimitGB
+                )
+            }
+        }
+        if updated.notifyEnabled != previous.notifyEnabled {
+            let ask = updated.notifyEnabled
+            Task { [weak self] in await self?.refreshNotificationAuthorization(requestIfNeeded: ask) }
+        }
+    }
+}

@@ -1,0 +1,1254 @@
+import AppKit
+import Foundation
+import Observation
+import AlasCore
+
+// MARK: - Pipeline errors
+
+enum PipelineError: Error, LocalizedError {
+    case missingResources(String)
+    case offline
+    case syncFailed(SyncResult)
+
+    var errorDescription: String? {
+        switch self {
+        case .missingResources(let message):
+            return message
+        case .offline:
+            return "Bridge is offline"
+        case .syncFailed(let result):
+            let base = result.message.isEmpty ? "Upstream sync failed" : result.message
+            if let patch = result.failedPatch, !base.contains(patch) {
+                return "\(base) (patch \(patch))"
+            }
+            return base
+        }
+    }
+}
+
+enum EnginePhase: Equatable {
+    case idle
+    case preparing(String)
+    case syncingEnvironment(String)
+    case syncingUpstream(String)
+    case projectingRuntime
+    case startingBridge
+    case ready
+    case failed(String)
+
+    var isBusy: Bool {
+        switch self {
+        case .idle, .ready, .failed: return false
+        default: return true
+        }
+    }
+
+    var isReady: Bool {
+        if case .ready = self { return true }
+        return false
+    }
+
+    var isFailed: Bool {
+        if case .failed = self { return true }
+        return false
+    }
+
+    var message: String {
+        switch self {
+        case .idle: return "Engine stopped"
+        case .preparing(let text), .syncingEnvironment(let text), .syncingUpstream(let text):
+            return text
+        case .projectingRuntime: return "Building runtime projection"
+        case .startingBridge: return "Starting bridge"
+        case .ready: return "Engine ready"
+        case .failed(let text): return text
+        }
+    }
+}
+
+// MARK: - SSE payloads (snake_case wire format)
+
+private struct BridgeStatusEvent: Decodable {
+    let instance: String?
+    let state: Int?
+    let alive: Bool?
+    let runningFunc: String?
+    let pid: Int?
+    let mod: String?
+
+    private enum CodingKeys: String, CodingKey {
+        case instance, state, alive, pid, mod
+        case runningFunc = "running_func"
+    }
+}
+
+private struct BridgeSchedulerTask: Decodable {
+    let command: String
+    let nextRun: String?
+
+    private enum CodingKeys: String, CodingKey {
+        case command
+        case nextRun = "next_run"
+    }
+}
+
+private struct BridgeSchedulerEvent: Decodable {
+    let instance: String?
+    let current: BridgeSchedulerTask?
+    let pending: [BridgeSchedulerTask]?
+    let waiting: [BridgeSchedulerTask]?
+}
+
+private struct BridgeLogEvent: Decodable {
+    let instance: String?
+    let seq: Int?
+    let ansi: String?
+    let level: String?
+    let errorDir: String?
+    let ts: String?
+
+    private enum CodingKeys: String, CodingKey {
+        case instance, seq, ansi, level, ts
+        case errorDir = "error_dir"
+    }
+}
+
+private struct SettingsFingerprint: Equatable {
+    let port: Int
+    let ocrBackend: OCRBackend
+    let uvPath: String
+
+    init(_ settings: AppSettings) {
+        self.port = settings.port
+        self.ocrBackend = settings.ocrBackend
+        self.uvPath = settings.uvPath ?? ""
+    }
+}
+
+// MARK: - AppModel
+
+@MainActor
+@Observable
+final class AppModel {
+    static let shared = AppModel()
+
+    // Services
+    @ObservationIgnored let paths: AppPaths
+    @ObservationIgnored let settingsStore: AppSettingsStore
+    @ObservationIgnored let uvManager: UvManager
+    @ObservationIgnored let projector: RuntimeProjector
+    @ObservationIgnored let supervisor: BridgeSupervisor
+    @ObservationIgnored let stateStore: SyncStateStore
+    @ObservationIgnored let logStore = LogStore()
+    let activationPolicy = ActivationPolicyController()
+    let napGuard = AppNapGuard()
+
+    // Settings
+    var settings: AppSettings
+    var settingsRequireRestart = false
+
+    // Engine lifecycle
+    var phase: EnginePhase = .idle
+    var runtimeInfo: RuntimeInfo?
+    var bridgeStatus = BridgeStatus(state: .stopped)
+    var connectionState: BridgeConnectionState = .offline(reason: "Engine not started")
+    var health: HealthResponse?
+    var instances: [InstanceSummary] = []
+    var selectedInstance: String = "alas"
+    var scheduler: SchedulerSnapshot?
+    var schedulerError: String?
+    var bannerError: String?
+    var lastActionError: String?
+    var schedulerActionBusy = false
+    var toolActionInFlight: String?
+    var toolActionError: String?
+    var isDuplicateInstance = false
+    var isBootstrapped = false
+
+    // Dynamic settings
+    var schema: SchemaResponse?
+    var schemaError: String?
+    var schemaIsLoading = false
+    var configResponse: InstanceConfigResponse?
+    var configError: String?
+    var configIsLoading = false
+    var i18n: [String: JSONValue] = [:]
+    var i18nLanguage: String = ""
+
+    // Updates
+    var syncState = SyncState()
+    var patchManifest: PatchManifest?
+    var patchManifestHash: String?
+    var patchManifestError: String?
+    var syncProgress: SyncProgress?
+    var lastSyncResult: SyncResult?
+    var lastSyncFinishedAt: Date?
+    var lastSyncStateFileDate: Date?
+    var isSyncing = false
+
+    @ObservationIgnored private(set) var client: BridgeClient? {
+        didSet { relayRouter.update(client) }
+    }
+    @ObservationIgnored private var sseTask: Task<Void, Never>?
+    @ObservationIgnored private var pipelineTask: Task<Void, Never>?
+    @ObservationIgnored private var startedFingerprint: SettingsFingerprint?
+    @ObservationIgnored private var didInjectDevStressLogs = false
+
+    // Phase 2: emulator fleet, log retention, notifications, instances, MCP
+    @ObservationIgnored let settingsBox: LiveSettingsBox
+    @ObservationIgnored let relayRouter: RelayRouter
+    @ObservationIgnored let emulatorFleet: EmulatorFleet
+    @ObservationIgnored let logRetention: LogRetentionService
+    @ObservationIgnored let notificationPresenter: SystemNotificationPresenter
+    @ObservationIgnored let notificationHub: NotificationHub
+    @ObservationIgnored var fleetStateTask: Task<Void, Never>?
+    @ObservationIgnored var fleetEventTask: Task<Void, Never>?
+    @ObservationIgnored var fleetRefreshTask: Task<Void, Never>?
+    @ObservationIgnored var phase2Started = false
+    var fleetSnapshot: FleetSnapshot?
+    var fleetActionError: String?
+    var fleetActionInFlight: String?
+    var selfHealActive = false
+    var lastFleetEvent: EmuEvent?
+    var logRetentionLastReport: LogCleanupReport?
+    var logRetentionLastPreservedCount: Int?
+    var logRetentionBusy = false
+    var logRetentionError: String?
+    var notificationAuthorization = "Unknown"
+    var lastRelayDeliveries: [OnePushRelayDelivery] = []
+    var instancesBusy = false
+    var instancesError: String?
+    var instancesActionMessage: String?
+    var loginItemStatus = "Unknown"
+    var loginItemError: String?
+    var mcpConfigText = ""
+    var mcpConfigCopied = false
+    var mcpCopyResetToken: UUID?
+    var selectedSection: SidebarSection = .overview
+    var logClearRequestToken = 0
+
+    // MARK: Init
+
+    private init() {
+        let paths = AppPaths()
+        self.paths = paths
+        self.settingsStore = AppSettingsStore(paths: paths)
+        self.uvManager = UvManager(paths: paths)
+        self.projector = RuntimeProjector(paths: paths)
+        self.supervisor = BridgeSupervisor(paths: paths)
+        let store = SyncStateStore(paths: paths)
+        self.stateStore = store
+
+        let loadResult = Self.loadInitialSettings(store: settingsStore, paths: paths)
+        self.settings = loadResult.settings
+        self.syncState = store.load()
+        self.lastSyncStateFileDate = Self.fileModificationDate(paths.syncStateFile)
+
+        let box = LiveSettingsBox(loadResult.settings)
+        self.settingsBox = box
+        let relay = RelayRouter()
+        self.relayRouter = relay
+        self.emulatorFleet = EmulatorFleet(
+            environment: .detect(),
+            paths: paths,
+            settingsProvider: { box.get() }
+        )
+        self.logRetention = LogRetentionService(
+            paths: paths,
+            settingsProvider: { box.get() }
+        )
+        let presenter = SystemNotificationPresenter { target in
+            Task { @MainActor in
+                AppModel.shared.navigate(to: target)
+            }
+        }
+        self.notificationPresenter = presenter
+        self.notificationHub = NotificationHub(
+            paths: paths,
+            presenter: presenter,
+            relayClient: relay
+        )
+        self.mcpConfigText = MCPClientConfig.configurationJSON(
+            serverPath: Bundle.main.url(
+                forResource: "mcp_server",
+                withExtension: "py",
+                subdirectory: "mcp"
+            )?.path ?? "<Resources/mcp/mcp_server.py missing from bundle>",
+            runtimeJSONPath: paths.runtimeFile.path
+        )
+        Self.loadManifestInfo(paths: paths, into: self)
+    }
+
+    private static func loadInitialSettings(store: AppSettingsStore, paths: AppPaths) -> AppSettingsLoadResult {
+        store.loadResult()
+    }
+
+    private static func fileModificationDate(_ url: URL) -> Date? {
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path) else { return nil }
+        return attributes[.modificationDate] as? Date
+    }
+
+    private static func loadManifestInfo(paths: AppPaths, into model: AppModel) {
+        guard let patchesDir = paths.patchesResourcesDir else {
+            model.patchManifestError = "Bundled patches directory not available"
+            return
+        }
+        do {
+            let bundle = try PatchBundleLoader.load(from: patchesDir)
+            model.patchManifest = bundle.manifest
+            model.patchManifestHash = bundle.hash
+            model.patchManifestError = nil
+        } catch {
+            model.patchManifest = nil
+            model.patchManifestHash = nil
+            model.patchManifestError = Self.describe(error)
+        }
+    }
+
+    // MARK: Derived state
+
+    var isBridgeRunning: Bool {
+        if case .running = bridgeStatus.state { return true }
+        return false
+    }
+
+    var bridgeReachable: Bool {
+        if case .connected = connectionState { return true }
+        return false
+    }
+
+    var currentInstance: InstanceSummary? {
+        instances.first(where: { $0.name == selectedInstance })
+    }
+
+    var runningFunction: String? {
+        currentInstance?.runningFunc ?? scheduler?.runningFunc
+    }
+
+    var isMainLoopRunning: Bool {
+        guard let instance = currentInstance else { return false }
+        return instance.alive && Self.isMainLoopFunction(instance.runningFunc, mod: instance.mod)
+    }
+
+    var isToolRunning: Bool {
+        guard let instance = currentInstance, instance.alive else { return false }
+        return !Self.isMainLoopFunction(instance.runningFunc, mod: instance.mod)
+    }
+
+    var canStartScheduler: Bool {
+        currentInstance != nil && !schedulerActionBusy && !(currentInstance?.alive ?? false)
+    }
+
+    var canStopScheduler: Bool {
+        currentInstance != nil && !schedulerActionBusy && isMainLoopRunning
+    }
+
+    var connectionBannerMessage: String? {
+        switch phase {
+        case .failed(let message):
+            return "Engine failed: \(message)"
+        case .idle:
+            return "Engine is not running."
+        case .preparing, .syncingEnvironment, .syncingUpstream, .projectingRuntime, .startingBridge:
+            return nil
+        case .ready:
+            break
+        }
+        switch connectionState {
+        case .connected:
+            return nil
+        case .connecting:
+            return "Connecting to live updates…"
+        case .reconnecting(let attempt, let delay):
+            return "Live updates disconnected — reconnecting (attempt \(attempt), retrying in \(String(format: "%.1f", delay))s)…"
+        case .offline(let reason):
+            return "Live updates offline: \(reason)"
+        }
+    }
+
+    var menuBarSymbol: String {
+        if phase.isBusy { return "arrow.triangle.2.circlepath" }
+        if phase.isFailed { return "exclamationmark.triangle.fill" }
+        if isMainLoopRunning { return "play.circle.fill" }
+        if isBridgeRunning { return "pause.circle" }
+        return "stop.circle"
+    }
+
+    var menuBarStatusTitle: String {
+        if phase.isBusy { return phase.message }
+        if case .failed = phase { return "Engine failed" }
+        if isMainLoopRunning { return "Scheduler running" }
+        if isBridgeRunning { return bridgeReachable ? "Engine online" : "Bridge starting" }
+        return "Engine stopped"
+    }
+
+    var ocrBackendLabel: String {
+        health?.ocrBackend ?? settings.ocrBackend.rawValue
+    }
+
+    var aneModelPath: URL {
+        paths.modelsDir.appendingPathComponent("azur_lane/azur_lane_staticn_w640.onnx")
+    }
+
+    var aneWeightsAvailable: Bool {
+        FileManager.default.fileExists(atPath: aneModelPath.path)
+    }
+
+    var effectiveLanguage: String {
+        settings.language ?? "zh-CN"
+    }
+
+    var settingsDataKey: String {
+        "\(selectedInstance)|\(runtimeInfo?.pid ?? 0)|\(effectiveLanguage)"
+    }
+
+    var patchesApplied: Bool {
+        guard let lastGood = syncState.lastGoodSHA, !lastGood.isEmpty else { return false }
+        guard let appliedHash = syncState.patchBundleHash, let currentHash = patchManifestHash else { return false }
+        return appliedHash == currentHash
+    }
+
+    static func isMainLoopFunction(_ function: String?, mod: String?) -> Bool {
+        guard let function, !function.isEmpty else { return true }
+        let lowered = function.lowercased()
+        if lowered == "scheduler" || lowered == "alas" { return true }
+        if let mod, lowered == mod.lowercased() { return true }
+        return false
+    }
+
+    // MARK: Bootstrap & lifecycle
+
+    func applicationDidFinishLaunching() {
+        activationPolicy.configure(
+            hideDockInBackground: settings.hideDockInBackground,
+            windowVisible: activationPolicy.isWindowVisible
+        )
+        startPhase2Services()
+        // SwiftUI's root `.task` can be skipped when macOS restores the main
+        // window at launch; bootstrap is idempotent and must run once so the
+        // autoStartEngine setting is honored even in that path.
+        Task { await bootstrap() }
+    }
+
+    func windowVisibilityChanged(_ visible: Bool) {
+        activationPolicy.windowVisibilityChanged(visible)
+    }
+
+    func showMainWindowRequested() {
+        activationPolicy.showMainWindowRequested()
+    }
+
+    func presentPreferences() {
+        activationPolicy.presentPreferences()
+    }
+
+    func bootstrap() async {
+        guard !isDuplicateInstance else { return }
+        guard !isBootstrapped else { return }
+        isBootstrapped = true
+
+        bannerError = nil
+        if settings.language == nil {
+            settings.language = "zh-CN"
+        }
+        if !FileManager.default.fileExists(atPath: paths.settingsFile.path) {
+            do {
+                try settingsStore.save(settings)
+            } catch {
+                bannerError = "Could not save settings: \(Self.describe(error))"
+            }
+        }
+        if paths.profile == .dev,
+           ProcessInfo.processInfo.environment["ALAS_DEV_STRESS_LOGS"] == "1",
+           !didInjectDevStressLogs {
+            didInjectDevStressLogs = true
+            injectSyntheticLogs(count: 5000)
+        }
+        refreshLocalUpdateInfo()
+        refreshActivity()
+        startPhase2Services()
+
+        if settings.autoStartEngine {
+            await startEngine()
+        }
+    }
+
+    func startEngine() async {
+        if let existing = pipelineTask {
+            await existing.value
+            return
+        }
+        let task = Task { @MainActor [weak self] in
+            guard let self else { return }
+            await self.runPipeline()
+        }
+        pipelineTask = task
+        await task.value
+        pipelineTask = nil
+    }
+
+    func restartEngine() async {
+        guard !phase.isBusy else { return }
+        if phase.isReady || isBridgeRunning {
+            await restartBridgeOnly(reason: "Restarting engine")
+        } else {
+            await startEngine()
+        }
+    }
+
+    private func restartBridgeOnly(reason: String) async {
+        sseTask?.cancel()
+        sseTask = nil
+        client = nil
+        phase = .preparing(reason)
+        connectionState = .offline(reason: reason)
+        refreshActivity()
+        await supervisor.shutdown()
+        runtimeInfo = nil
+        bridgeStatus = BridgeStatus(state: .stopped)
+        do {
+            try await startBridgeAndConnect()
+        } catch {
+            handlePipelineFailure(error)
+        }
+    }
+
+    private func runPipeline() async {
+        bannerError = nil
+        lastActionError = nil
+        sseTask?.cancel()
+        sseTask = nil
+        client = nil
+
+        if isBridgeRunning || runtimeInfo != nil {
+            phase = .preparing("Stopping previous engine")
+            refreshActivity()
+            await supervisor.shutdown()
+            runtimeInfo = nil
+            bridgeStatus = BridgeStatus(state: .stopped)
+        }
+
+        do {
+            phase = .preparing("Preparing data directories")
+            refreshActivity()
+            try paths.ensureDirectories()
+            if !FileManager.default.fileExists(atPath: paths.settingsFile.path) {
+                try settingsStore.save(settings)
+            }
+
+            phase = .syncingEnvironment("Ensuring Python environment (uv)")
+            refreshActivity()
+            _ = try await uvManager.ensureEnvironment(settings: settings, stateStore: stateStore)
+            syncState = stateStore.load()
+
+            if settings.autoUpdateUpstream || !Self.hasUsableUpstream(paths: paths) {
+                let patchesDir = try patchesDirectory()
+                phase = .syncingUpstream("Syncing upstream and applying patches")
+                refreshActivity()
+                let engine = makeSyncEngine(patchesDir: patchesDir)
+                isSyncing = true
+                let progressTask = Task { [weak self] in
+                    let stream = await engine.progressUpdates()
+                    for await progress in stream {
+                        self?.applySyncProgress(progress)
+                        if case .finished = progress.phase { break }
+                    }
+                }
+                let result = await engine.sync()
+                progressTask.cancel()
+                isSyncing = false
+                lastSyncResult = result
+                lastSyncFinishedAt = Date()
+                refreshLocalUpdateInfo()
+                if !result.succeeded {
+                    throw PipelineError.syncFailed(result)
+                }
+            } else {
+                refreshLocalUpdateInfo()
+            }
+
+            try await startBridgeAndConnect()
+        } catch {
+            handlePipelineFailure(error)
+        }
+    }
+
+    private func startBridgeAndConnect() async throws {
+        phase = .projectingRuntime
+        refreshActivity()
+        _ = try projector.project()
+
+        phase = .startingBridge
+        refreshActivity()
+        let info = try await supervisor.start(settings: settings)
+        runtimeInfo = info
+        bridgeStatus = await supervisor.status()
+
+        let newClient = BridgeClient(runtimeInfo: info)
+        client = newClient
+        connectionState = .connecting
+        startedFingerprint = SettingsFingerprint(settings)
+        settingsRequireRestart = false
+        phase = .ready
+        refreshActivity()
+
+        startSSE(newClient)
+        await refreshAll()
+    }
+
+    private func handlePipelineFailure(_ error: Error) {
+        let message = Self.describe(error)
+        phase = .failed(message)
+        connectionState = .offline(reason: message)
+        Task { [weak self] in
+            guard let self else { return }
+            let status = await self.supervisor.status()
+            self.bridgeStatus = status
+            self.refreshActivity()
+        }
+        refreshActivity()
+    }
+
+    private func patchesDirectory() throws -> URL {
+        guard let dir = paths.patchesResourcesDir,
+              FileManager.default.fileExists(atPath: dir.appendingPathComponent("manifest.json").path) else {
+            throw PipelineError.missingResources(
+                "Bundled patches directory not found at \(paths.patchesResourcesDir?.path ?? "<missing>")"
+            )
+        }
+        return dir
+    }
+
+    /// Sync engine with a fetch budget sized for a cold clone of the upstream
+    /// repository over a slow link (the 30s library default is too tight for a
+    /// first full fetch; subsequent incremental fetches are fast).
+    private func makeSyncEngine(patchesDir: URL) -> UpstreamSyncEngine {
+        UpstreamSyncEngine(configuration: UpstreamSyncEngine.Configuration(
+            paths: paths,
+            patchesDir: patchesDir,
+            fetchTimeout: 600,
+            gitTimeout: 180
+        ))
+    }
+
+    private static func hasUsableUpstream(paths: AppPaths) -> Bool {
+        let markers = ["module/alas/alas.py", "module/alas/scheduler.py"]
+        return markers.contains { FileManager.default.fileExists(atPath: paths.upstreamDir.appendingPathComponent($0).path) }
+    }
+
+    /// Stops the bridge (awaits shutdown), cancels streams and releases App Nap.
+    func shutdown() async {
+        pipelineTask?.cancel()
+        pipelineTask = nil
+        sseTask?.cancel()
+        sseTask = nil
+        client = nil
+        await supervisor.shutdown()
+        if (await supervisor.status()).state == .running {
+            try? await Task.sleep(for: .milliseconds(250))
+            await supervisor.shutdown()
+        }
+        runtimeInfo = nil
+        bridgeStatus = BridgeStatus(state: .stopped)
+        connectionState = .offline(reason: "Engine stopped")
+        napGuard.stop()
+        stopPhase2Services()
+    }
+
+    // MARK: Settings
+
+    func updateSettings(_ mutate: (inout AppSettings) -> Void) {
+        let previous = settings
+        var updated = settings
+        mutate(&updated)
+        guard updated != previous else { return }
+        settings = updated
+        do {
+            try settingsStore.save(updated)
+            lastActionError = nil
+        } catch {
+            lastActionError = "Failed to save settings: \(Self.describe(error))"
+        }
+        if let started = startedFingerprint, started != SettingsFingerprint(updated) {
+            settingsRequireRestart = true
+        }
+        activationPolicy.setHideDockInBackground(updated.hideDockInBackground)
+        if updated.language != previous.language {
+            Task { await refreshI18n(force: true) }
+        }
+        settingsBox.set(updated)
+        handlePhase2SettingsChanged(previous: previous, updated: updated)
+    }
+
+    // MARK: SSE
+
+    private func startSSE(_ client: BridgeClient) {
+        sseTask?.cancel()
+        sseTask = Task { [weak self] in
+            let stream = client.events()
+            for await update in stream {
+                if Task.isCancelled { break }
+                guard let self else { break }
+                switch update {
+                case .connection(let state):
+                    self.connectionState = state
+                case .event(let event):
+                    self.handleSSEEvent(event)
+                }
+            }
+        }
+    }
+
+    private func handleSSEEvent(_ event: SSEEvent) {
+        guard let payload = event.data.data(using: .utf8) else { return }
+        let decoder = JSONDecoder()
+        switch event.event ?? "" {
+        case "status":
+            if let decoded = try? decoder.decode(BridgeStatusEvent.self, from: payload) {
+                applyStatusEvent(decoded)
+            }
+        case "scheduler":
+            if let decoded = try? decoder.decode(BridgeSchedulerEvent.self, from: payload) {
+                applySchedulerEvent(decoded)
+            }
+        case "log":
+            if let decoded = try? decoder.decode(BridgeLogEvent.self, from: payload) {
+                applyLogEvent(decoded)
+            }
+        case "heartbeat":
+            break
+        default:
+            break
+        }
+    }
+
+    private func applyStatusEvent(_ event: BridgeStatusEvent) {
+        let name = event.instance ?? selectedInstance
+        let state = event.state ?? 2
+        let alive = event.alive ?? false
+        if let index = instances.firstIndex(where: { $0.name == name }) {
+            let old = instances[index]
+            instances[index] = InstanceSummary(
+                name: old.name,
+                mod: event.mod ?? old.mod,
+                modified: old.modified,
+                state: state,
+                alive: alive,
+                runningFunc: event.runningFunc,
+                pid: event.pid
+            )
+        } else {
+            instances.append(InstanceSummary(
+                name: name,
+                mod: event.mod,
+                modified: nil,
+                state: state,
+                alive: alive,
+                runningFunc: event.runningFunc,
+                pid: event.pid
+            ))
+        }
+        if name == selectedInstance {
+            let existing = scheduler
+            scheduler = SchedulerSnapshot(
+                name: name,
+                mod: event.mod ?? existing?.mod ?? currentInstance?.mod,
+                alive: alive,
+                state: state,
+                runningFunc: event.runningFunc,
+                pid: event.pid,
+                current: existing?.current,
+                pending: existing?.pending ?? [],
+                waiting: existing?.waiting ?? []
+            )
+            Task { [weak self] in
+                await self?.observeStatusEventForNotifications(
+                    state: state,
+                    alive: alive,
+                    instanceName: name
+                )
+            }
+        }
+        refreshActivity()
+    }
+
+    private func applySchedulerEvent(_ event: BridgeSchedulerEvent) {
+        let name = event.instance ?? selectedInstance
+        guard name == selectedInstance else { return }
+        let instance = currentInstance
+        scheduler = SchedulerSnapshot(
+            name: name,
+            mod: instance?.mod ?? scheduler?.mod,
+            alive: instance?.alive ?? scheduler?.alive ?? false,
+            state: instance?.state ?? scheduler?.state ?? 2,
+            runningFunc: instance?.runningFunc ?? scheduler?.runningFunc,
+            pid: instance?.pid ?? scheduler?.pid,
+            current: event.current.map { SchedulerTask(command: $0.command, nextRun: $0.nextRun ?? "") },
+            pending: (event.pending ?? []).map { SchedulerTask(command: $0.command, nextRun: $0.nextRun ?? "") },
+            waiting: (event.waiting ?? []).map { SchedulerTask(command: $0.command, nextRun: $0.nextRun ?? "") }
+        )
+        if let snapshot = scheduler {
+            Task { [weak self] in
+                await self?.observeSchedulerForNotifications(snapshot)
+            }
+        }
+        refreshActivity()
+    }
+
+    private func applyLogEvent(_ event: BridgeLogEvent) {
+        let name = event.instance ?? selectedInstance
+        guard name == selectedInstance, let ansi = event.ansi else { return }
+        let line = LogLine(
+            seq: event.seq ?? logStore.nextFallbackSeq(),
+            instance: name,
+            timestamp: event.ts ?? "",
+            ansi: ansi,
+            levelRaw: event.level,
+            errorDir: event.errorDir
+        )
+        logStore.append(line)
+    }
+
+    // MARK: Refresh
+
+    func refreshAll() async {
+        guard client != nil else { return }
+        await refreshInstances()
+        await refreshScheduler()
+        await refreshHealth()
+        await refreshI18n(force: false)
+        refreshActivity()
+    }
+
+    func refreshInstances() async {
+        guard let client else { return }
+        do {
+            let list = try await client.listInstances()
+            instances = list
+            if !list.contains(where: { $0.name == selectedInstance }) {
+                if let first = list.first {
+                    selectedInstance = first.name
+                } else {
+                    scheduler = nil
+                }
+            }
+        } catch {
+            // Keep last known state; the SSE connection state drives the banner.
+        }
+    }
+
+    func refreshScheduler() async {
+        guard let client else { return }
+        guard instances.contains(where: { $0.name == selectedInstance }) else {
+            scheduler = nil
+            schedulerError = nil
+            return
+        }
+        do {
+            let snapshot = try await client.schedulerSnapshot(instance: selectedInstance)
+            scheduler = snapshot
+            schedulerError = nil
+            if let index = instances.firstIndex(where: { $0.name == snapshot.name }) {
+                let old = instances[index]
+                instances[index] = InstanceSummary(
+                    name: old.name,
+                    mod: snapshot.mod ?? old.mod,
+                    modified: old.modified,
+                    state: snapshot.state,
+                    alive: snapshot.alive,
+                    runningFunc: snapshot.runningFunc,
+                    pid: snapshot.pid
+                )
+            }
+            Task { [weak self] in
+                await self?.observeSchedulerForNotifications(snapshot)
+            }
+        } catch {
+            schedulerError = Self.describe(error)
+        }
+    }
+
+    func refreshHealth() async {
+        guard let client else { return }
+        do {
+            health = try await client.health()
+        } catch {
+            // Non-fatal; health card shows last known value / offline state.
+        }
+    }
+
+    func refreshI18n(force: Bool) async {
+        guard let client else { return }
+        let language = effectiveLanguage
+        if !force, i18nLanguage == language, !i18n.isEmpty { return }
+        do {
+            let table = try await client.i18n(lang: language)
+            i18n = table
+            i18nLanguage = language
+        } catch {
+            guard language != "zh-CN" else { return }
+            if let fallback = try? await client.i18n(lang: "zh-CN") {
+                i18n = fallback
+                i18nLanguage = "zh-CN"
+            }
+        }
+    }
+
+    func selectInstance(_ name: String) {
+        guard name != selectedInstance else { return }
+        selectedInstance = name
+        scheduler = nil
+        schedulerError = nil
+        schema = nil
+        schemaError = nil
+        configResponse = nil
+        configError = nil
+        toolActionError = nil
+        logStore.clear()
+        Task { [weak self] in
+            await self?.refreshInstances()
+            await self?.refreshScheduler()
+        }
+    }
+
+    func refreshActivity() {
+        let busy = phase.isBusy || isBridgeRunning || instances.contains { $0.alive }
+        napGuard.update(active: busy)
+    }
+
+    // MARK: Scheduler / tool actions
+
+    func startScheduler() async {
+        guard let client else {
+            lastActionError = "Bridge is offline"
+            return
+        }
+        guard !schedulerActionBusy else { return }
+        guard !isMainLoopRunning else { return }
+        schedulerActionBusy = true
+        lastActionError = nil
+        defer { schedulerActionBusy = false }
+        do {
+            _ = try await client.startInstance(name: selectedInstance, function: "scheduler")
+            await refreshAfterAction()
+        } catch {
+            lastActionError = Self.describe(error)
+            await refreshAfterAction()
+        }
+    }
+
+    func stopScheduler() async {
+        guard let client else {
+            lastActionError = "Bridge is offline"
+            return
+        }
+        guard !schedulerActionBusy else { return }
+        guard isMainLoopRunning else {
+            lastActionError = "Scheduler is not running on `\(selectedInstance)`"
+            return
+        }
+        schedulerActionBusy = true
+        lastActionError = nil
+        defer { schedulerActionBusy = false }
+        do {
+            _ = try await client.stopInstance(name: selectedInstance, function: nil)
+            await refreshAfterAction()
+        } catch {
+            lastActionError = Self.describe(error)
+            await refreshAfterAction()
+        }
+    }
+
+    func startTool(function: String) async {
+        guard let client else {
+            toolActionError = "Bridge is offline"
+            return
+        }
+        guard toolActionInFlight == nil else { return }
+        toolActionInFlight = function
+        toolActionError = nil
+        defer { toolActionInFlight = nil }
+        do {
+            _ = try await client.startInstance(name: selectedInstance, function: function)
+            await refreshAfterAction()
+        } catch {
+            toolActionError = Self.describe(error)
+            await refreshAfterAction()
+        }
+    }
+
+    /// H2 guard: a tool stop is only sent when `running_func` equals the tool,
+    /// never blindly, so the main scheduler loop cannot be killed by accident.
+    func stopTool(function: String) async {
+        guard let client else {
+            toolActionError = "Bridge is offline"
+            return
+        }
+        guard toolActionInFlight == nil else { return }
+        let running = currentInstance?.runningFunc
+        guard let running, running == function, currentInstance?.alive == true else {
+            toolActionError = "Refusing to stop `\(function)`: it is not the running function (running_func = \(running ?? "nil"))."
+            await refreshAfterAction()
+            return
+        }
+        toolActionInFlight = function
+        toolActionError = nil
+        defer { toolActionInFlight = nil }
+        do {
+            _ = try await client.stopInstance(name: selectedInstance, function: function)
+            await refreshAfterAction()
+        } catch {
+            toolActionError = Self.describe(error)
+            await refreshAfterAction()
+        }
+    }
+
+    private func refreshAfterAction() async {
+        await refreshInstances()
+        await refreshScheduler()
+        refreshActivity()
+    }
+
+    // MARK: Dynamic settings data
+
+    func loadSchemaAndConfig(force: Bool = true) async {
+        guard let client else {
+            schemaError = "Bridge is offline"
+            configError = "Bridge is offline"
+            return
+        }
+        if schemaIsLoading { return }
+        schemaIsLoading = true
+        schemaError = nil
+        defer { schemaIsLoading = false }
+        let mod = currentInstance?.mod ?? "alas"
+        do {
+            schema = try await client.schema(mod: mod, instance: selectedInstance)
+        } catch {
+            schema = nil
+            schemaError = Self.describe(error)
+        }
+        await loadConfig()
+    }
+
+    func loadConfig() async {
+        guard let client else {
+            configError = "Bridge is offline"
+            return
+        }
+        if configIsLoading { return }
+        configIsLoading = true
+        configError = nil
+        defer { configIsLoading = false }
+        do {
+            configResponse = try await client.getConfig(instance: selectedInstance)
+        } catch {
+            configResponse = nil
+            configError = Self.describe(error)
+        }
+    }
+
+    func patchConfig(_ values: [String: JSONValue]) async throws -> ConfigPatchResponse {
+        guard let client else { throw PipelineError.offline }
+        let response = try await client.patchConfig(instance: selectedInstance, values: values)
+        if response.invalid.isEmpty {
+            if let refreshed = try? await client.getConfig(instance: selectedInstance) {
+                configResponse = refreshed
+            }
+        }
+        return response
+    }
+
+    // MARK: Updates
+
+    func refreshLocalUpdateInfo() {
+        syncState = stateStore.load()
+        lastSyncStateFileDate = Self.fileModificationDate(paths.syncStateFile)
+        Self.loadManifestInfo(paths: paths, into: self)
+    }
+
+    private func applySyncProgress(_ progress: SyncProgress) {
+        syncProgress = progress
+        if case .syncingUpstream = phase {
+            switch progress.phase {
+            case .checking, .fetching, .resolvingCandidate, .resetting, .applyingPatch, .copyingOverlay, .runningSmoke, .committing, .rollingBack:
+                phase = .syncingUpstream(progress.message)
+            case .idle, .finished:
+                break
+            }
+            refreshActivity()
+        }
+    }
+
+    func runManualUpdate() async {
+        guard !isSyncing, !phase.isBusy else {
+            lastActionError = "Wait for the engine to finish its current operation."
+            return
+        }
+        isSyncing = true
+        lastActionError = nil
+        lastSyncResult = nil
+        syncProgress = SyncProgress(phase: .idle, message: "Starting update")
+        defer {
+            isSyncing = false
+            refreshActivity()
+        }
+        do {
+            let patchesDir = try patchesDirectory()
+            let engine = makeSyncEngine(patchesDir: patchesDir)
+            let progressTask = Task { [weak self] in
+                let stream = await engine.progressUpdates()
+                for await progress in stream {
+                    self?.applySyncProgress(progress)
+                    if case .finished = progress.phase { break }
+                }
+            }
+            let result = await engine.sync()
+            progressTask.cancel()
+            lastSyncResult = result
+            lastSyncFinishedAt = Date()
+            refreshLocalUpdateInfo()
+            if result.succeeded, phase.isReady || isBridgeRunning {
+                await restartBridgeOnly(reason: "Restarting engine after update")
+            }
+        } catch {
+            lastActionError = Self.describe(error)
+        }
+    }
+
+    // MARK: Logs
+
+    func revealErrorDir(_ errorDir: String) {
+        guard let directory = LogPathResolver.resolveDirectory(errorDir: errorDir, logsRoot: paths.logsRoot) else {
+            lastActionError = "Log directory not found under \(paths.logsRoot.path): \(errorDir)"
+            return
+        }
+        let files = LogPathResolver.contents(of: directory)
+        let imageExtensions: Set<String> = ["png", "jpg", "jpeg"]
+        if let image = files.first(where: { imageExtensions.contains($0.pathExtension.lowercased()) }) ?? files.first {
+            NSWorkspace.shared.activateFileViewerSelecting([image])
+        } else {
+            NSWorkspace.shared.open(directory)
+        }
+    }
+
+    /// Dev-only: inject synthetic ANSI/CJK log lines to exercise the terminal
+    /// ring buffer and batching path. Used by the debug menu item and by the
+    /// `ALAS_DEV_STRESS_LOGS=1` environment flag in the dev profile.
+    func injectSyntheticLogs(count: Int = 5000) {
+        let colors = [
+            "\u{1B}[1;31m",
+            "\u{1B}[38;5;214m",
+            "\u{1B}[38;2;100;200;255m",
+            "\u{1B}[32m",
+            "\u{1B}[38;5;39m",
+        ]
+        let timestamp = Self.isoNow()
+        let instance = selectedInstance
+        for index in 0..<count {
+            let color = colors[index % colors.count]
+            let level: String
+            if index % 97 == 0 {
+                level = "ERROR"
+            } else if index % 13 == 0 {
+                level = "WARNING"
+            } else {
+                level = "INFO"
+            }
+            var ansi = "\(color)┌─ [\(String(format: "%05d", index))] 碧蓝航线 调度器 ─ 配置校验 │ 进度 \(index % 100)% ─┐\u{1B}[0m"
+            if level == "WARNING" {
+                ansi += " \u{1B}[33m重试中\u{1B}[0m"
+            }
+            if level == "ERROR" {
+                ansi += " \u{1B}[1;31m请求人工接管\u{1B}[0m log/error/20261227120000/error.png"
+            }
+            let errorDir = level == "ERROR" ? "log/error/20261227120000" : nil
+            let line = LogLine(
+                seq: logStore.nextFallbackSeq(),
+                instance: instance,
+                timestamp: timestamp,
+                ansi: ansi,
+                levelRaw: level,
+                errorDir: errorDir
+            )
+            logStore.append(line)
+        }
+    }
+
+    // MARK: i18n helpers
+
+    func localizedTaskName(_ task: String) -> String {
+        if case .object(let taskTable)? = i18n["Task"],
+           case .object(let entry)? = taskTable[task],
+           case .string(let name)? = entry["name"],
+           !name.isEmpty {
+            return name
+        }
+        return task
+    }
+
+    func localizedMenuName(_ menu: String) -> String {
+        if case .object(let menuTable)? = i18n["Menu"],
+           case .object(let entry)? = menuTable[menu],
+           case .string(let name)? = entry["name"],
+           !name.isEmpty {
+            return name
+        }
+        return menu
+    }
+
+    func localizedGroupInfo(_ group: String) -> (name: String?, help: String?) {
+        guard case .object(let table)? = i18n[group],
+              case .object(let info)? = table["_info"] else {
+            return (nil, nil)
+        }
+        let name: String? = { if case .string(let value)? = info["name"] { return value }; return nil }()
+        let help: String? = { if case .string(let value)? = info["help"] { return value }; return nil }()
+        return (name, help)
+    }
+
+    func localizedField(_ group: String, _ field: String) -> (name: String?, help: String?) {
+        guard case .object(let table)? = i18n[group],
+              case .object(let entry)? = table[field] else {
+            return (nil, nil)
+        }
+        let name: String? = { if case .string(let value)? = entry["name"] { return value }; return nil }()
+        let help: String? = { if case .string(let value)? = entry["help"] { return value }; return nil }()
+        return (name, help)
+    }
+
+    func localizedOptionLabel(_ key: String) -> String? {
+        guard case .object(let translated)? = i18n["True"],
+              case .string(let label)? = translated[key] else {
+            return nil
+        }
+        return label
+    }
+
+    /// Option display label stored next to `name`/`help` inside a group's
+    /// field entry, e.g. `i18n["Emulator"]["PackageName"]["auto"]`.
+    func localizedFieldOption(_ group: String, _ field: String, optionKey: String) -> String? {
+        guard case .object(let table)? = i18n[group],
+              case .object(let entry)? = table[field],
+              case .string(let label)? = entry[optionKey],
+              !label.isEmpty else {
+            return nil
+        }
+        return label
+    }
+
+    // MARK: Helpers
+
+    static func describe(_ error: Error) -> String {
+        if let localized = error as? LocalizedError, let message = localized.errorDescription, !message.isEmpty {
+            return message
+        }
+        return String(describing: error)
+    }
+
+    static func isoNow() -> String {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter.string(from: Date())
+    }
+}

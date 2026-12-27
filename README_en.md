@@ -1,176 +1,147 @@
-**| English | [简体中文](README.md) |**
+**[简体中文](README.md) | English**
 
-# ALAS Launcher — a native cross-platform launcher for AzurLaneAutoScript
+# ALAS Launcher — a native macOS Swift launcher
 
-A Tauri 2 (Rust) desktop launcher that starts [AzurLaneAutoScript](https://github.com/LmeSzinc/AzurLaneAutoScript) (ALAS) natively on Windows, macOS, and Linux — no translation layer, no Docker. It prepares the runtime environment, updates the ALAS repository, and opens the local Web UI for you.
+A native macOS launcher for [AzurLaneAutoScript](https://github.com/LmeSzinc/AzurLaneAutoScript) (ALAS): it replaces the Tauri/WebView shell with a SwiftUI + AppKit UI, backed by a Swift core (`AlasCore`) and an out-of-tree headless Python bridge (`bridge/alas_bridge/`). It automates the whole chain: prepare the Python environment, sync upstream with a minimal patch queue, start the local bridge, and expose a native control UI.
 
-![ALAS Launcher hybrid hero: on the left, the launcher title, tech badges, platform cards, and the "no Docker, unzip and play" description; on the right, a card embedding a real screenshot of the ALAS Web UI on macOS, labeled 127.0.0.1:22267](assets/readme/hero-en.webp)
+> **Migration status (2026-12-27)**: this repository is moving from the legacy Tauri 2 (Rust) cross-platform shell to the pure Swift native shell. The active code is `Sources/`, `bridge/`, `patches/`, and `python-env/`. The old Rust/Tauri files (`src/`, `ui/`, `assets/patches/`, `Cargo.toml`, etc.) and the legacy CI job stay in the repository during the 7-day observation window and will be archived and removed afterwards. For an immediate fallback, see [Rollback manual](#rollback-manual).
 
-### Menu-bar overview (macOS)
+## Features
 
-A macOS-native adaptation: the menu bar hosts the ALAS ship icon, folding scheduler status, the live task list, and the start/stop toggle into one native menu — **inspect and control the current state without opening a window**.
-
-<p align="center"><img src="assets/readme/tray-menu.png" width="56%" alt="Real macOS menu-bar overview: ALAS scheduler status, task list, and start/stop toggle"></p>
-<p align="center"><sub>Menu-bar task list and scheduler toggle · <a href="screenshots/mac-en.webp">Full Web UI screenshot</a></sub></p>
-
-- **Live task list**: consistent with the Web UI scheduler — real ALAS tasks read from `config/alas.json`, grouped by `Running / Queued / Waiting`, with the next scheduled time; up to 3 per group to keep the menu compact, auto-refreshed every 3 seconds (manual refresh too).
-- **One-click scheduler toggle**: the menu toggle controls the ALAS scheduler, not the backend process — stopping the scheduler keeps the Web UI alive; if the backend is not running, the toggle starts it first.
-- **macOS only**: the menu-bar icon is currently enabled only on macOS; Windows / Linux builds are unaffected.
+- **Native UI**: SwiftUI + AppKit main window, dedicated settings window, and a `MenuBarExtra` popover. Hiding the main window switches the app to a menu-bar-only process (Dock icon hidden); `ProcessInfo` activity suppresses App Nap while the bridge or scheduler is active.
+- **Managed runtime**: the `.app` bundle is read-only. At first launch the app creates a `uv`-managed venv from `python-env/uv.lock`, clones `LmeSzinc/master`, applies the patch queue, and projects a `runtime/` directory of symlinks for ALAS. Updates run from inside the app.
+- **Minimal patch queue with atomic rollback**: every upstream change lives in `patches/` (8 patches at the moment). A failed sync rolls back to the last good commit and patch bundle snapshot.
+- **Emulator fleet control**: scans AVDs, starts/stops them (windowed or headless, optional quick switch), pins the MoltenVK ICD, detects the MaaEnd mutex, and offers an optional self-heal tier (auto-revive crashes, halt on crash loops within 300 seconds).
+- **Notifications, MCP, and OCR**: local system notifications plus OnePush relay; a local stdio MCP server (8 tools); OCR backend selectable between CPU (default) and ANE/CoreML.
+- **Operations and diagnostics**: log terminal with day/size retention, multi-instance configuration, update and rollback status, and a diagnostics page.
 
 ## How it works
 
-The launcher automates the whole chain — prepare the environment, update the repository, launch the Web UI:
+1. **Prepare**: on first launch the app creates `venv/`, `upstream/`, `config/`, `models/`, `state/`, and `runtime/` under `~/Library/Application Support/Alas/`, installing locked dependencies with `uv sync --frozen`.
+2. **Sync**: fetches `LmeSzinc/AzurLaneAutoScript` `master` and applies the patches listed in `patches/manifest.json` with `git apply --3way` on a clean upstream checkout; on failure it rolls back to `last_good_sha` and `state/last_good_patch_bundle/`.
+3. **Start bridge**: launches `python -m alas_bridge` with `runtime/` as its working directory, bound to `127.0.0.1` only, with a bearer token stored in `state/runtime.json`.
+4. **Interact**: the Swift side uses the local HTTP + SSE API to inspect and control ALAS and the emulator fleet; configuration, logs, instances, and updates are driven from the native UI.
 
-![ALAS Launcher launch-flow animation: initialize the environment (inject PATH and LD_LIBRARY_PATH, read WebuiPort default 22267), update the repository (clean config, pull latest ALAS), start the Web service (gui.py --host 127.0.0.1 --port 22267), then ready (WebView opens the local ALAS Web UI)](assets/readme/workflow-animated-en.svg)
-
-1. **Initialize**: prepares the runtime environment (PATH, LD_LIBRARY_PATH, etc.) and reads the Web UI port from `config/deploy.yaml` (default `22267`).
-2. **Update**: cleans the ALAS config directory and pulls the latest ALAS repository.
-3. **Launch**: starts `gui.py` on the local port (`gui.py --host 127.0.0.1 --port <configured port>`).
-4. **Ready**: the Tauri WebView opens the local Web UI, showing `Ready · 127.0.0.1:<port>`.
-
-If the repository update fails, the splash screen keeps showing the error; quitting the launcher terminates the backend process. adb replacement, pip auto-update, and remote access are not part of the launcher's responsibility.
-
-## Differences from the official launcher
-
-![Startup behavior comparison: the official launcher kills existing processes, updates pip, updates Electron resources, and restarts adb; ALAS Launcher only updates the repository with no other side effects](assets/readme/compare-en.svg)
-
-| Capability | Official launcher | This launcher |
-| --- | --- | --- |
-| Platforms | Single platform | The same codebase natively supports Windows, macOS, and Linux |
-| macOS task overview | None | Menu-bar task list + native notifications (scheduler abnormal-death alert on by default, task-complete optional) |
-| Scheduler control channel | Web page button | Control API patch (HTTP, same ProcessManager as the web page; degrades to process-level control with password/SSL) |
-| Startup behavior | Kills existing processes, updates pip, updates Electron resources, restarts adb | Only updates the repository + cleans up stale ALAS processes from the previous run of this install — no other side effects |
-| Repeated launch | Opens a new window | Single instance: refocuses the existing window |
-| pip auto-update | Yes | Disabled (Python package versions differ slightly from the official version; does not affect usage) |
-| adb restart / replacement | Yes | Not implemented |
-
-Cleanup behavior is described in the table above; the comparison diagram still shows the previous wording.
-
-The directory layout is also adjusted — see [Directory structure and environment variables](#directory-structure-and-environment-variables).
+The bridge, patches, and dependency manifest are fixed inside the `.app`; mutable configuration, models, logs, venv, and the upstream clone live in the user data directory. Rebuilding or re-signing the app does not reset system permissions such as notification authorization.
 
 ## Quick start
 
-Releases are published manually; if the [Releases page](https://github.com/Acfufu/alas-launcher/releases) has an archive for your OS and CPU architecture, download it, unpack it, and start it on your platform.
+**Requirements**
 
-> [!IMPORTANT]
-> The historical install packages (`v0.1.0`, manually built drafts from 2026-08 code) have been archived and taken down — Releases may be empty. Verify any published package yourself before use.
+- macOS 26 or later (verified on Apple Silicon / macOS 27.3 only)
+- Xcode and command line tools (Swift 6 toolchain), [xcodegen](https://github.com/yonaskolb/XcodeGen), [uv](https://docs.astral.sh/uv/), git
+- Optional: Android SDK (`emulator` and `adb`; defaults to `~/Library/Android/sdk`, override with `ANDROID_HOME` / `ANDROID_SDK_ROOT`)
 
-| Platform | Start | Notes |
-| --- | --- | --- |
-| Windows | Run `alas-launcher.exe` | Windows 7 / 8 / 10 need [WebView2](https://developer.microsoft.com/en-us/microsoft-edge/webview2) installed first |
-| macOS | Open `AzurLaneAutoScript.app` | Unsigned; if Gatekeeper blocks it, run the command below |
-| Linux | Run `alas-launcher` | Requires `libwebkit2gtk-4.1` and a recent `glibc` (CI uses Ubuntu 22.04); missing dependencies may prevent the launcher from starting while ALAS itself usually still runs |
-
-If macOS Gatekeeper blocks the first launch:
+**Build and install**
 
 ```bash
-xattr -dr com.apple.quarantine AzurLaneAutoScript.app   # remove the quarantine attribute to bypass Gatekeeper
+scripts/build_install_mac.sh --release   # build, sign, and install /Applications/Alas.app
+scripts/build_install_mac.sh --dev       # dev profile: AlasDev.app (moe.taiho.alas.dev, port 22367)
 ```
 
-**Success condition**: once ready, the launcher opens the local Web UI showing `Ready · 127.0.0.1:22267`.
+The script generates `Alas.xcodeproj` with `xcodegen`, builds with `xcodebuild`, auto-selects an `Apple Development` identity from the keychain to sign and verify, and installs into `/Applications`. Pass `--identity NAME` or set `SIGN_IDENTITY` to choose an identity; `--no-install` stops after signing. It never touches `/Applications/AzurLaneAutoScript.app`.
 
-## Configuration
+The first launch downloads the upstream repository and installs Python dependencies, which can take a few minutes; once ready, the bridge listens on `127.0.0.1:22267` and the UI shows the engine status. No prebuilt release is published; build locally.
 
-The Web UI listens on port `22267` by default; the launcher reads `config/deploy.yaml` at startup, and the port is set in `Deploy.Webui.WebuiPort`.
-
-- **Language**: the language switch only affects launcher UI (menu bar, tray, stop page); the ALAS web page language follows `Deploy.Webui.Language` in `config/deploy.yaml` (legacy fallback `Gui.Language`), and the two may be out of sync (by design).
-- **Password / SSL**: after configuring `Deploy.Webui.Password` / `WebuiSSLKey` / `WebuiSSLCert`, the menu-bar scheduler toggle degrades to process-level control (the control API can no longer drive the scheduler), and the tray status line appends a cause-neutral "scheduler control unavailable, process-level control only" notice (a not-ready control patch triggers the same degradation).
-
-## Build and release
-
-> For maintainers. End users usually do not need to build — if a package is available on [Releases](https://github.com/Acfufu/alas-launcher/releases), just download it.
-
-<details>
-<summary>Build the macOS launcher shell</summary>
-
-Dependencies: [Rust](https://rustup.rs) (stable), Node.js (provides npx), Xcode Command Line Tools.
+**Migrating from the legacy app**
 
 ```bash
-npx --yes @tauri-apps/cli@2 build --bundles app         # build the macOS launcher shell
+scripts/migrate_from_legacy.sh --dry-run   # preview
+scripts/migrate_from_legacy.sh            # read-only copy of configs, models, and settings
 ```
 
-The artifact lands in `target/release/bundle/macos/AzurLaneAutoScript.app`.
+Migration only reads the legacy `/Applications/AzurLaneAutoScript.app` and its settings file and never modifies the legacy app. Existing files in the target are skipped unless `--force` is given. Both apps use port `22267` by default — do not run them at the same time.
 
-**Assemble the full payload.** The artifact above is only the launcher shell — it does not contain ALAS itself. A fully usable version needs the payload (Python toolkit / git / adb / ALAS repository) inside `Contents/AzurLaneAutoScript`. You can copy it from an existing installation:
+## Architecture and layout
 
-```bash
-APP=target/release/bundle/macos/AzurLaneAutoScript.app
-cp -R /Applications/AzurLaneAutoScript.app/Contents/AzurLaneAutoScript "$APP/Contents/"   # copy ALAS from an existing install
+```text
+Sources/AlasCore/         Swift domain core: paths/settings, upstream sync and patches,
+                          runtime projection, bridge client, process control, emulator
+                          fleet, log retention, notifications
+Sources/AlasApp/          SwiftUI + AppKit UI, menu bar, settings, App Nap/activation policy
+Tests/AlasCoreTests/      Swift unit tests
+bridge/alas_bridge/       Local FastAPI + SSE bridge, BridgedAlas adapter, MCP stdio server
+bridge/tests/             Python bridge tests (pytest)
+patches/                  manifest.json, minimal upstream patches, assets_overlay/
+python-env/               pyproject.toml + uv.lock (no venv committed)
+Support/                  entitlements, copy_resources.sh, xcodegen-generated Info.plist config
+scripts/                  build_install_mac.sh, migrate_from_legacy.sh,
+                          verify_patches.sh, phase0_gate.sh
+.github/workflows/        ci.yml (Swift + bridge + legacy Rust job), upstream-canary.yml
 ```
 
-Full artifacts go to the `release/` directory (gitignored, to avoid accidental commits):
+`src/`, `ui/`, `assets/`, `Cargo.toml`, `Cargo.lock`, etc. are legacy Tauri shell files kept until the observation window ends.
 
-```bash
-cp -R target/release/bundle/macos/AzurLaneAutoScript.app release/   # full artifacts go here (gitignored)
-```
+**Runtime layout** (production profile; the dev profile replaces `Alas` with `Alas-Dev`, uses port `22367` and bundle ID `moe.taiho.alas.dev`)
 
-![ALAS payload cross-platform directory layout: Windows is AzurLaneAutoScript/alas-launcher.exe with toolkit (git and adb.exe inside); macOS is AzurLaneAutoScript.app/Contents/AzurLaneAutoScript with Contents/MacOS/alas-launcher; Linux is AzurLaneAutoScript/alas-launcher with toolkit; the bottom compares Unix and Windows PATH/LD_LIBRARY_PATH differences](assets/readme/payload.svg)
-
-**Release.** Releasing is a manual flow: build the full `.app` (with payload) locally, place it in `release/`, then publish. The version must match `version` in `tauri.conf.json`:
-
-```bash
-git tag v0.1.0            # version must match tauri.conf.json version
-git push origin v0.1.0
-gh release create v0.1.0 release/AzurLaneAutoScript.app --title "v0.1.0" --notes "..."
-```
-
-<!-- end of build and release -->
-</details>
-
-### Isolated verification (macOS)
-
-The real-payload test accepts only a separate copy under the system temporary directory. Prepare a working Python environment, built frontend, and test configuration without a real device connection; the test starts and stops the scheduler. Do not point it at your daily installation.
-
-```bash
-# ALAS_TEST_PAYLOAD points to a prepared temporary copy; the marker permits test mutations
-: "${ALAS_TEST_PAYLOAD:?Export the temporary payload copy path first}"
-printf 'disposable-alas-payload\n' > "$ALAS_TEST_PAYLOAD/.alas-launcher-test-root"
-cargo test --locked api_roundtrip_real_payload -- --ignored --nocapture --test-threads=1
-```
-
-The test uses port `22367` and refuses to reuse an occupied port. Concurrent GUI verification also requires a separate application identifier and another free port. Set `ALAS_LAUNCHER_SETTINGS_DIR` to an absolute directory to isolate shell preferences in its `settings.json` without changing daily preferences.
-
-## Directory structure and environment variables
-
-Paths below are relative to the ALAS root; `toolkit` is the Python environment directory (venv-like):
-
-| Component | Windows | macOS | Linux |
-| --- | --- | --- | --- |
-| ALAS root | `AzurLaneAutoScript` | `AzurLaneAutoScript.app/Contents/AzurLaneAutoScript` | `AzurLaneAutoScript` |
-| Launcher | `AzurLaneAutoScript/alas-launcher.exe` | `AzurLaneAutoScript.app/Contents/MacOS/alas-launcher` | `AzurLaneAutoScript/alas-launcher` |
-| Python | `toolkit` | `toolkit` | `toolkit` |
-| Git | MinGit unpacked into `toolkit/git` | Unix layout inside `toolkit` | Unix layout inside `toolkit` |
-| Adb | `toolkit/adb.exe` | `toolkit/bin/adb` | `toolkit/bin/adb` |
-
-The launcher adds the following environment variables:
-
-- **Unix**: `toolkit/bin`, `toolkit/libexec/git-core`, and `toolkit/lib` (`LD_LIBRARY_PATH`).
-- **Windows**: `toolkit`, `toolkit/Scripts`, `toolkit/git/cmd`.
-
-## Limitations, troubleshooting, and license
-
-### Limitations
-
-- The launcher shell does not contain the ALAS payload; it must be assembled manually (see [Build and release](#build-and-release)).
-- The macOS app is unsigned; the first launch requires manually clearing quarantine.
-- The menu-bar overview (task list / scheduler toggle) is enabled only on macOS.
-- The scheduler toggle depends on the ALAS control API patch (anchor: `create_api_app()` in `module/webui/api/__init__.py`, introduced by the PR-5885 webui rewrite; the old anchor `module/webui/fastapi.py` no longer exists on that payload line); if the anchor breaks, the tray scheduler toggle degrades to process-level control (not a silent no-op).
-- Linux requires `libwebkit2gtk-4.1` and a recent `glibc`.
-- adb restart/replacement is not implemented; pip auto-update is disabled.
-- Releases are manual and may be empty at times; historical packages were built from older code (see [Quick start](#quick-start)).
-
-### Troubleshooting
-
-| Symptom | Fix |
+| Path | Contents |
 | --- | --- |
-| macOS says the app is damaged or cannot be opened | Run `xattr -dr com.apple.quarantine AzurLaneAutoScript.app` |
-| Linux launcher fails to start, but ALAS itself runs | Install `libwebkit2gtk-4.1`, or upgrade system `glibc` |
-| Port in use or you want a different port | Edit `Deploy.Webui.WebuiPort` in `config/deploy.yaml` (default `22267`) |
-| Menu-bar task list empty or shows "Tasks: unavailable" | Make sure the ALAS backend is running (the menu can start it); task data comes directly from `config/alas.json` |
-| Stale cleanup failed / splash shows stale process error | Kill the listed pids per the error page, or change Deploy.Webui.WebuiPort in config/deploy.yaml and relaunch |
+| `~/Library/Application Support/Alas/upstream/` | `LmeSzinc/AzurLaneAutoScript` clone with patches applied |
+| `~/Library/Application Support/Alas/venv/` | `uv`-managed Python environment |
+| `~/Library/Application Support/Alas/config/` | `alas.json` and multi-instance configs |
+| `~/Library/Application Support/Alas/models/` | OCR weights (64 MB ONNX + ANE) |
+| `~/Library/Application Support/Alas/state/` | `settings.json`, `runtime.json`, `sync_state.json`, `last_good_patch_bundle/` |
+| `~/Library/Application Support/Alas/runtime/` | bridge working-directory projection (config/logs/upstream symlinks) |
+| `~/Library/Logs/Alas/` | `YYYY-MM-DD_<instance>.txt`, `error/<ts>/`, and `bridge.log` |
 
-### License
+## Development and tests
 
-Because ALAS uses GPLv3, this launcher is also GPLv3. Most dependencies are permissively licensed (Apache-2.0, BSD-3-Clause, etc.); see each upstream repository for details.
+```bash
+swift test
 
-This project grew out of an early version of [swordfeng/alas-launcher](https://github.com/swordfeng/alas-launcher), keeps the original author attribution under the same GPLv3, and is now maintained as an independent repository. The ALAS code the launcher syncs at runtime comes from the upstream configured in `config/deploy.yaml` (currently the [Joxos/AzurLaneAutoScript](https://github.com/Joxos/AzurLaneAutoScript) fork).
+cd python-env && uv sync --frozen
+uv run --project python-env --frozen ruff check bridge/
+uv run --project python-env --frozen pyright bridge/
+uv run --project python-env --frozen pytest bridge/tests/ -q
+
+scripts/verify_patches.sh                 # prove patches apply and import on clean upstream
+bash scripts/phase0_gate.sh               # full Phase 0 gate (clone upstream + patches + smoke + bridge tests)
+```
+
+CI (`.github/workflows/ci.yml`) runs `bridge-and-patches` (ruff / pyright / pytest / manifest check) and `swift-macos` (`swift test` + `xcodegen`/`xcodebuild`) on push / PR; the legacy Rust `test` job remains during the observation window. `.github/workflows/upstream-canary.yml` verifies the patches and critical imports against the latest upstream daily at 03:00 UTC, maintains a single `upstream-canary` issue on failure, and closes it once green again.
+
+## Patch maintenance
+
+- **Single source of truth**: all upstream changes live in `patches/`. `patches/manifest.json` records `upstream_base` and each patch's `id`, `file`, `summary`, `source_commit`, `upstream_status`, `assets_overlay`, and `hotfix_refs`.
+- **Adding or changing a patch**: generate a minimal patch from clean upstream as `patches/NNN-topic.patch`, register it in `manifest.json` with its source commit and whether it waits for upstream, then run `scripts/verify_patches.sh` and `pytest bridge/tests/ -q`; keep CI green.
+- **Retiring patches**: once upstream merges a fix, remove it from the manifest and directory and keep only the hotfixes still needed. Prefer upstream PRs to avoid fork growth.
+- **Runtime behavior**: the app reapplies patches onto a clean upstream checkout on launch or manual update. Do not edit `upstream/` by hand — changes are reset by the next sync.
+- **Weights**: ONNX/ANE weights are not committed; they live in the data directory `models/` and are passed via `ALAS_OCR_MODEL_DIR` and `ALAS_OCR_BACKEND` (`cpu` / `ane`).
+
+## MCP server
+
+The local stdio MCP server lives at `/Applications/Alas.app/Contents/Resources/mcp/mcp_server.py` (no third-party dependencies, Python 3.11+). Copy the client JSON configuration from Settings → MCP 与诊断; the server reads the port and bearer token from `state/runtime.json` and calls the loopback `127.0.0.1/api/v1` bridge. Tools: `alas_health`, `alas_instances`, `alas_scheduler_status`, `alas_scheduler_start`, `alas_scheduler_stop`, `alas_notify`, `alas_logs`, `alas_schema`.
+
+## Rollback manual
+
+### 1. Fall back to the legacy app during the observation window
+
+1. Quit `/Applications/Alas.app` completely (menu-bar icon → Quit, or `⌘Q`).
+2. Launch `/Applications/AzurLaneAutoScript.app`. Migration is read-only for the legacy app, configs, and settings, so the legacy app remains usable as-is.
+3. Both apps use port `22267` by default; make sure the new app has exited before starting the legacy one, and do not run both launchers against the same emulator fleet at once.
+
+### 2. Upstream sync or patch failure
+
+- Updates are atomic: if any step after touching the working tree fails (fetch, patch apply, import check), the app runs `git reset --hard` to `last_good_sha` and restores the patch snapshot in `state/last_good_patch_bundle/`. The Updates page reports the failure and rollback outcome.
+- Check `~/Library/Logs/Alas/bridge.log` and the error on the Updates page. If upstream changed, update the patch per [Patch maintenance](#patch-maintenance), verify it, then trigger the update again.
+- Do not edit `~/Library/Application Support/Alas/upstream/` directly: manual edits are overwritten or fail validation on the next sync.
+
+### 3. App binary or data recovery
+
+- **Binary rollback**: check out the last known-good commit (or historical tag) and re-run `scripts/build_install_mac.sh --release` to overwrite `/Applications/Alas.app`; alternatively use section 1 to return to the legacy app immediately.
+- **Config and state backups**: back up `~/Library/Application Support/Alas/config/` and `state/settings.json` before manual edits. `state/runtime.json` is rewritten when the engine starts.
+- **Full runtime rebuild**: quit the app, rename `~/Library/Application Support/Alas/` (keep a copy of `config/`) and `~/Library/Logs/Alas/` to a backup location, then relaunch. The app re-clones upstream, builds the venv, and writes default state; delete the old backup once verified.
+
+## Limitations and troubleshooting
+
+- macOS 26+ only; no Windows / Linux support, and no prebuilt release or automatic app-binary updates (upstream content updates automatically).
+- System permissions such as notification authorization live in TCC; rebuilding or re-signing the same bundle ID does not reset them. Re-enable a denied permission in System Settings.
+- The menu-bar icon stays active after the main window is closed; use the menu-bar menu to quit completely.
+- The emulator tier defaults to `manual`; `selfheal` auto-revives crashed emulators and halts for manual start if they crash repeatedly within 300 seconds. Starting emulators is blocked while `MaaEnd.app` is running.
+- Slow first launch or waiting UI: check `~/Library/Logs/Alas/bridge.log`; it is usually `uv sync` or the upstream clone.
+- No AVDs listed: confirm `~/.android/avd/*.ini` exists (or set `ANDROID_AVD_HOME`) and the Android SDK path is correct, then rescan from the Emulators page.
+- Port conflict: change the port in Settings → General (applies on next engine start), or quit whatever else occupies `22267`.
+
+## License
+
+This project is licensed under GPLv3, with thanks to [swordfeng/alas-launcher](https://github.com/swordfeng/alas-launcher) and [LmeSzinc/AzurLaneAutoScript](https://github.com/LmeSzinc/AzurLaneAutoScript).

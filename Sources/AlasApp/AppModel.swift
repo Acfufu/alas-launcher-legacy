@@ -782,7 +782,7 @@ final class AppModel {
                 state: state,
                 runningFunc: event.runningFunc,
                 pid: event.pid,
-                current: existing?.current,
+                current: alive ? existing?.current : nil,
                 pending: existing?.pending ?? [],
                 waiting: existing?.waiting ?? []
             )
@@ -871,22 +871,43 @@ final class AppModel {
         }
         do {
             let snapshot = try await client.schedulerSnapshot(instance: selectedInstance)
-            scheduler = snapshot
+            let resolved: SchedulerSnapshot
+            if snapshot.alive,
+               snapshot.current == nil,
+               let existing = scheduler,
+               existing.name == snapshot.name,
+               existing.alive,
+               let liveCurrent = existing.current {
+                resolved = SchedulerSnapshot(
+                    name: snapshot.name,
+                    mod: snapshot.mod,
+                    alive: snapshot.alive,
+                    state: snapshot.state,
+                    runningFunc: snapshot.runningFunc,
+                    pid: snapshot.pid,
+                    current: liveCurrent,
+                    pending: snapshot.pending,
+                    waiting: snapshot.waiting
+                )
+            } else {
+                resolved = snapshot
+            }
+            scheduler = resolved
             schedulerError = nil
-            if let index = instances.firstIndex(where: { $0.name == snapshot.name }) {
+            if let index = instances.firstIndex(where: { $0.name == resolved.name }) {
                 let old = instances[index]
                 instances[index] = InstanceSummary(
                     name: old.name,
-                    mod: snapshot.mod ?? old.mod,
+                    mod: resolved.mod ?? old.mod,
                     modified: old.modified,
-                    state: snapshot.state,
-                    alive: snapshot.alive,
-                    runningFunc: snapshot.runningFunc,
-                    pid: snapshot.pid
+                    state: resolved.state,
+                    alive: resolved.alive,
+                    runningFunc: resolved.runningFunc,
+                    pid: resolved.pid
                 )
             }
             Task { [weak self] in
-                await self?.observeSchedulerForNotifications(snapshot)
+                await self?.observeSchedulerForNotifications(resolved)
             }
         } catch {
             schedulerError = Self.describe(error)

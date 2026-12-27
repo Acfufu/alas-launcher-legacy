@@ -262,7 +262,11 @@ def fake_upstream_files() -> dict[str, str]:
         ),
         "module/__init__.py": "",
         "module/logger.py": '''\
+import os
 import threading
+
+# Mirror upstream module.logger, which chdirs to the Alas root at import time.
+os.chdir(os.path.join(os.path.dirname(__file__), ".."))
 
 _LOCK = threading.Lock()
 _func_logger = None
@@ -313,8 +317,25 @@ def set_file_logger(name=None, **kwargs):
     _file_logger = name
     return name
 ''',
+        "deploy/__init__.py": "",
+        "deploy/logger.py": '''\
+import os
+
+# Mirror upstream deploy.logger, which chdirs to the Alas root at import time.
+os.chdir(os.path.join(os.path.dirname(__file__), ".."))
+''',
+        "module/webui/__init__.py": '''\
+import deploy.logger  # noqa: F401
+''',
+        "module/base/__init__.py": "",
+        "module/base/base.py": '''\
+import module.webui  # noqa: F401
+''',
         "module/alas.py": '''\
+import os
 import threading
+
+import module.base.base  # noqa: F401
 
 
 class _Task:
@@ -348,6 +369,7 @@ class AzurLaneAutoScript:
     def loop(self):
         from module.logger import logger
         logger.info("fake loop started")
+        logger.info("fake loop cwd %s" % os.getcwd())
         self.get_next_task()
         self.wait_until(None)
         self.stop_event.wait(timeout=10.0)

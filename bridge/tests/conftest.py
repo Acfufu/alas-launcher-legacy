@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import sys
 import threading
 import time
@@ -198,17 +199,19 @@ def fake_engine_tree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterato
     """A fake upstream ``module`` package tree importable in-process."""
 
     root = write_fake_upstream(tmp_path / "fake-upstream")
-    saved = {
-        name: mod
-        for name, mod in sys.modules.items()
-        if name == "module" or name.startswith("module.")
-    }
+    original_cwd = os.getcwd()
+
+    def _is_fake_module(name: str) -> bool:
+        return any(name == prefix or name.startswith(prefix + ".") for prefix in ("module", "deploy"))
+
+    saved = {name: mod for name, mod in sys.modules.items() if _is_fake_module(name)}
     for name in list(saved):
         del sys.modules[name]
     monkeypatch.syspath_prepend(str(root))
     try:
         yield root
     finally:
-        for name in [n for n in sys.modules if n == "module" or n.startswith("module.")]:
+        for name in [n for n in sys.modules if _is_fake_module(n)]:
             del sys.modules[name]
         sys.modules.update(saved)
+        os.chdir(original_cwd)

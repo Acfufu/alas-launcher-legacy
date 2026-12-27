@@ -166,6 +166,37 @@ def test_sse_live_events_four_types_and_cursor_resume(make_live):
     assert hb.event == "heartbeat"
 
 
+def test_sse_scheduler_event_carries_object_current(make_live):
+    live = make_live()
+    hub = live.ctx.hub
+    first = {
+        "current": {"command": "Commission", "next_run": "2026-12-28 04:04:25"},
+        "pending": [{"command": "Reward", "next_run": "2026-12-28 03:00:00"}],
+        "waiting": [{"command": "Dorm", "next_run": "2026-12-28 06:21:21"}],
+    }
+    hub.publish_scheduler("alas", first)
+
+    # Fresh connection snapshot carries the cached live scheduler object.
+    with SseStream(live.port) as stream:
+        events, _ = _drain_until_heartbeat(stream)
+        scheduler_frames = [frame for frame in events if frame.event == "scheduler"]
+        assert len(scheduler_frames) == 1
+        assert scheduler_frames[0].data["current"] == first["current"]
+        assert scheduler_frames[0].data["pending"] == first["pending"]
+        assert scheduler_frames[0].data["waiting"] == first["waiting"]
+
+        # Live update keeps object shape for current.
+        second = {
+            "current": {"command": "Dorm", "next_run": "2026-12-28 06:21:21"},
+            "pending": [],
+            "waiting": [],
+        }
+        hub.publish_scheduler("alas", second)
+        live_frames = _read_events(stream, 1)
+    assert live_frames[0].event == "scheduler"
+    assert live_frames[0].data["current"] == second["current"]
+
+
 # ---------------------------------------------------------------------------
 # Invalid / ahead cursors and ring overflow resync
 # ---------------------------------------------------------------------------

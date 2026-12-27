@@ -16,10 +16,12 @@ router = APIRouter(tags=["scheduler"])
 def get_scheduler(request: Request, name: str) -> dict:
     ctx = get_ctx(request)
     mod = ctx.observer.require_instance(name)
-    # Read-only on-disk schedule (audit H4): no config_override(), no disk
-    # mutation, no force-enable / NextRun clamping.
-    snapshot = ctx.observer.scheduler_snapshot(name)
     status = ctx.manager.status(name, mod)
+    snapshot = ctx.hub.latest_scheduler(name) if status["alive"] else None
+    if snapshot is None:
+        # Read-only on-disk schedule (audit H4): no config_override(), no disk
+        # mutation, no force-enable / NextRun clamping.
+        snapshot = ctx.observer.scheduler_snapshot(name)
     return {
         "name": name,
         "mod": mod,

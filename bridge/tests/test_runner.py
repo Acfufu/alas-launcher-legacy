@@ -97,12 +97,12 @@ def test_snapshot_config():
     )
     snapshot = runner._snapshot_config(config, SimpleNamespace(command="Daily"))
     assert snapshot == {
-        "current": "Daily",
+        "current": {"command": "Daily", "next_run": ""},
         "pending": [{"command": "Daily", "next_run": "2020-01-01 00:00:00"}],
         "waiting": [{"command": "Event", "next_run": "2099-01-01 00:00:00"}],
     }
     assert runner._snapshot_config(config, None)["current"] is None
-    assert runner._snapshot_config(config, "Name")["current"] == "Name"
+    assert runner._snapshot_config(config, "Name")["current"] == {"command": "Name", "next_run": ""}
     empty = runner._snapshot_config(SimpleNamespace(), None)
     assert empty == {"current": None, "pending": [], "waiting": []}
     # Items that are plain strings still serialise via getattr default.
@@ -462,7 +462,11 @@ def test_drain_once_publishes_logs_and_schedulers(tmp_path):
         {"ansi": ""},
     ]
     scheduler_queue.items = [
-        {"current": "Daily", "pending": [{"command": "Daily"}], "waiting": []},
+        {
+            "current": {"command": "Daily", "next_run": "2020-01-01 00:00:00"},
+            "pending": [{"command": "Daily"}],
+            "waiting": [],
+        },
         {"not_scheduler": True},
         "garbage",
     ]
@@ -479,7 +483,7 @@ def test_drain_once_publishes_logs_and_schedulers(tmp_path):
     assert logs[1]["level"] is None
     scheduler = hub.latest_scheduler("alas")
     assert scheduler is not None
-    assert scheduler["current"] == "Daily"
+    assert scheduler["current"] == {"command": "Daily", "next_run": "2020-01-01 00:00:00"}
     assert scheduler["pending"] == [{"command": "Daily"}]
 
 
@@ -714,12 +718,13 @@ def test_child_entry_real_spawn_loop_and_stop(tmp_path, fake_engine_tree, monkey
         assert hub.latest_status("alas")["alive"] is True
         assert hub.latest_status("alas")["running_func"] == "alas"
         assert hub.latest_status("alas")["pid"] == pid
+        expected_current = {"command": "Main", "next_run": "2020-01-01 00:00:00"}
         assert _wait_for(
-            lambda: (hub.latest_scheduler("alas") or {}).get("current") == "Main",
+            lambda: (hub.latest_scheduler("alas") or {}).get("current") == expected_current,
             timeout=5.0,
         )
         snapshot = hub.latest_scheduler("alas")
-        assert snapshot["current"] == "Main"
+        assert snapshot["current"] == expected_current
         assert snapshot["pending"] == [{"command": "Daily", "next_run": "2020-01-01 00:00:00"}]
         assert snapshot["waiting"] == [{"command": "Event", "next_run": "2099-01-01 00:00:00"}]
 
@@ -734,11 +739,20 @@ def test_child_entry_real_spawn_loop_and_stop(tmp_path, fake_engine_tree, monkey
         assert status["state"] == runner.STATE_IDLE
         assert status["running_func"] is None
         assert status["pid"] is None
+        # _finalize clears the live current task while keeping the queue.
+        final_scheduler = hub.latest_scheduler("alas")
+        assert final_scheduler is not None
+        assert final_scheduler["current"] is None
+        assert final_scheduler["pending"] == [{"command": "Daily", "next_run": "2020-01-01 00:00:00"}]
+        assert final_scheduler["waiting"] == [{"command": "Event", "next_run": "2099-01-01 00:00:00"}]
         from alas_bridge.ansi import strip_ansi
 
         logs = [strip_ansi(entry["ansi"]) for entry in hub.recent_logs("alas")]
         assert any("exited. Reason: Finish" in line for line in logs)
         assert any("exited (exit code 0)" in line for line in logs)
+        # Rich renders at width 120 and may hard-wrap the long tmp path.
+        joined = "".join(logs).replace("\n", "")
+        assert f"fake loop cwd {runtime.resolve()}" in joined
     finally:
         manager.shutdown()
 

@@ -175,6 +175,53 @@ def test_scheduler_reflects_patch_after_valid_update(make_bridge):
     assert payload["pending"] == [{"command": "Daily", "next_run": "2020-01-01 00:00:00"}]
 
 
+def test_scheduler_snapshot_prefers_live_hub_while_alive(make_bridge, fake_engine):
+    harness = make_bridge(with_instance=False, instances={"alas": _enabled_schedule_config()})
+    fake_engine.queue_process()
+    started = harness.post("/instances/alas/start", json={})
+    assert started.status_code == 200
+    live = {
+        "current": {"command": "Commission", "next_run": "2026-12-28 04:04:25"},
+        "pending": [{"command": "Reward", "next_run": "2026-12-28 03:00:00"}],
+        "waiting": [{"command": "Dorm", "next_run": "2026-12-28 06:21:21"}],
+    }
+    harness.ctx.hub.publish_scheduler("alas", live)
+    payload = harness.get("/instances/alas/scheduler").json()
+    assert payload["alive"] is True
+    assert payload["current"] == live["current"]
+    assert payload["pending"] == live["pending"]
+    assert payload["waiting"] == live["waiting"]
+
+
+def test_scheduler_snapshot_alive_without_hub_falls_back_to_disk(make_bridge, fake_engine):
+    harness = make_bridge(with_instance=False, instances={"alas": _enabled_schedule_config()})
+    fake_engine.queue_process()
+    assert harness.post("/instances/alas/start", json={}).status_code == 200
+    assert harness.ctx.hub.latest_scheduler("alas") is None
+    payload = harness.get("/instances/alas/scheduler").json()
+    assert payload["alive"] is True
+    assert payload["current"] is None
+    assert payload["pending"] == [{"command": "Daily", "next_run": "2020-01-01 00:00:00"}]
+    assert payload["waiting"] == [{"command": "Event", "next_run": "2099-01-01 00:00:00"}]
+
+
+def test_scheduler_snapshot_dead_ignores_stale_hub_current(make_bridge):
+    harness = make_bridge(with_instance=False, instances={"alas": _enabled_schedule_config()})
+    harness.ctx.hub.publish_scheduler(
+        "alas",
+        {
+            "current": {"command": "Commission", "next_run": "2026-12-28 04:04:25"},
+            "pending": [{"command": "Reward", "next_run": "2026-12-28 03:00:00"}],
+            "waiting": [],
+        },
+    )
+    payload = harness.get("/instances/alas/scheduler").json()
+    assert payload["alive"] is False
+    assert payload["current"] is None
+    assert payload["pending"] == [{"command": "Daily", "next_run": "2020-01-01 00:00:00"}]
+    assert payload["waiting"] == [{"command": "Event", "next_run": "2099-01-01 00:00:00"}]
+
+
 # ---------------------------------------------------------------------------
 # POST /instances/{name}/start (audit H1)
 # ---------------------------------------------------------------------------

@@ -86,9 +86,19 @@ def test_tick_recomputes_when_latest_schedule_has_current(make_bridge):
     ctx = harness.ctx
     state = app_module._WatcherState()
     app_module._watcher_tick(ctx, state)
-    ctx.hub.publish_scheduler("alas", {"current": "Daily", "pending": [], "waiting": []})
+    ctx.hub.publish_scheduler(
+        "alas",
+        {
+            "current": {"command": "Daily", "next_run": "2020-01-01 00:00:00"},
+            "pending": [],
+            "waiting": [],
+        },
+    )
     after_manual = ctx.hub.max_id
-    assert ctx.hub.latest_scheduler("alas")["current"] == "Daily"
+    assert ctx.hub.latest_scheduler("alas")["current"] == {
+        "command": "Daily",
+        "next_run": "2020-01-01 00:00:00",
+    }
 
     app_module._watcher_tick(ctx, state)
     assert ctx.hub.max_id == after_manual + 1

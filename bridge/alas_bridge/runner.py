@@ -3,10 +3,10 @@
 Environment contract (see also ``settings.py``): ``ALAS_BRIDGE_TOKEN`` and
 friends configure the bridge process; each engine child inherits the bridge
 environment (``ALAS_OCR_BACKEND``, ``ALAS_OCR_MODEL_DIR`` ...), runs with the
-runtime projection directory as its working directory (``module/logger.py``
-chdirs there at import time; we save/restore the original CWD around the
-import) and reaches the engine through ``PYTHONPATH`` (upstream root + the
-parent directory of ``alas_bridge``).
+runtime projection directory as its working directory (upstream imports such
+as ``module.logger`` and ``deploy.logger`` chdir at import time; we pre-import
+them and restore the original CWD afterwards) and reaches the engine through
+``PYTHONPATH`` (upstream root + the parent directory of ``alas_bridge``).
 
 Process model
 -------------
@@ -109,12 +109,19 @@ def _snapshot_config(config: Any, current: Any) -> dict[str, Any]:
             "next_run": _format_next_run(getattr(func, "next_run", "")),
         }
 
-    current_cmd = getattr(current, "command", current)
     return {
-        "current": None if current_cmd is None else str(current_cmd),
+        "current": None if current is None else dump(current),
         "pending": [dump(func) for func in pending_task],
         "waiting": [dump(func) for func in waiting_task],
     }
+
+
+def _restore_cwd(original_cwd: str) -> None:
+    try:
+        if os.path.abspath(os.getcwd()) != os.path.abspath(original_cwd):
+            os.chdir(original_cwd)
+    except OSError:
+        pass
 
 
 # ---------------------------------------------------------------------------
@@ -269,18 +276,21 @@ def _child_entry(config_name: str, func: str, log_queue: Any, scheduler_queue: A
     reason_logged = False
     logger = None
     try:
-        # module.logger chdirs to the Alas root at import time; restore CWD
-        # afterwards so relative paths stay anchored to the runtime root.
+        # Upstream imports chdir to the Alas root at import time (module.logger
+        # and deploy.logger, pulled in via module.webui on the first
+        # module.base.base import). Pre-import both, then restore CWD so
+        # relative paths stay anchored to the runtime root.
         original_cwd = os.getcwd()
         from module.logger import logger as _logger  # type: ignore[import-not-found]
         from module.logger import set_file_logger, set_func_logger  # type: ignore[import-not-found]
 
         logger = _logger
+        _restore_cwd(original_cwd)
         try:
-            if os.path.abspath(os.getcwd()) != os.path.abspath(original_cwd):
-                os.chdir(original_cwd)
-        except OSError:
+            import deploy.logger  # type: ignore[import-not-found]  # noqa: F401
+        except Exception:
             pass
+        _restore_cwd(original_cwd)
 
         # Replace upstream stdout/file handlers with: (1) the runtime log
         # file for this instance, (2) ANSI renderables streamed to the parent.
@@ -734,6 +744,19 @@ class InstanceRunner:
             self._watcher = None
             self._started_at = None
             self._stop_requested = False
+        try:
+            latest = self.hub.latest_scheduler(name)
+            if latest is not None and latest.get("current") is not None:
+                self.hub.publish_scheduler(
+                    name,
+                    {
+                        "current": None,
+                        "pending": latest.get("pending", []),
+                        "waiting": latest.get("waiting", []),
+                    },
+                )
+        except Exception:
+            pass
         self._publish_status()
 
 

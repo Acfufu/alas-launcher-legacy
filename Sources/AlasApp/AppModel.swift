@@ -386,12 +386,8 @@ final class AppModel {
         }
     }
 
-    var menuBarSymbol: String {
-        if phase.isBusy { return "arrow.triangle.2.circlepath" }
-        if phase.isFailed { return "exclamationmark.triangle.fill" }
-        if isMainLoopRunning { return "play.circle.fill" }
-        if isBridgeRunning { return "pause.circle" }
-        return "stop.circle"
+    var menuBarBrandActive: Bool {
+        isMainLoopRunning
     }
 
     var menuBarStatusTitle: String {

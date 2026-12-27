@@ -22,7 +22,8 @@ struct AlasApp: App {
                 .environment(model)
                 .environment(\.locale, model.appLocale)
         } label: {
-            Image(systemName: model.menuBarSymbol)
+            Image(nsImage: MenuBarBrandIcon.image(active: model.menuBarBrandActive))
+                .accessibilityLabel(model.menuBarStatusTitle)
         }
         .menuBarExtraStyle(.window)
 

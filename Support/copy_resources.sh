@@ -5,6 +5,9 @@
 #   Resources/patches/              manifest.json, *.patch, assets_overlay/
 #   Resources/python-env/           pyproject.toml + uv.lock ONLY (never .venv)
 #   Resources/mcp/mcp_server.py     copy of bridge/alas_bridge/mcp_server.py
+#   Resources/icon.icns             Dock / bundle icon (CFBundleIconFile)
+#   Resources/tray-icon.png         menu bar template icon (scheduler running)
+#   Resources/tray-icon-outline.png menu bar template icon (stopped)
 #
 # Usage: Support/copy_resources.sh <App.app/Contents> <repo-root>
 set -euo pipefail
@@ -35,9 +38,17 @@ cp -f "$ROOT/python-env/uv.lock" "$RES/python-env/uv.lock"
 # mcp: standalone copy of the bridge's MCP server entry script.
 cp -f "$ROOT/bridge/alas_bridge/mcp_server.py" "$RES/mcp/mcp_server.py"
 
+# icons: bundle icon + menu bar template images (must land before CodeSign).
+install -m 0644 "$ROOT/icons/icon.icns" "$RES/icon.icns"
+install -m 0644 "$ROOT/icons/tray-icon.png" "$RES/tray-icon.png"
+install -m 0644 "$ROOT/icons/tray-icon-outline.png" "$RES/tray-icon-outline.png"
+
 test -f "$RES/alas_bridge/__main__.py"
 test -f "$RES/patches/manifest.json"
 test -f "$RES/python-env/pyproject.toml"
 test -f "$RES/python-env/uv.lock"
 test -f "$RES/mcp/mcp_server.py"
-echo "copy_resources: populated $RES/{alas_bridge,patches,python-env,mcp}"
+test -f "$RES/icon.icns"
+test -f "$RES/tray-icon.png"
+test -f "$RES/tray-icon-outline.png"
+echo "copy_resources: populated $RES/{alas_bridge,patches,python-env,mcp,icon.icns,tray-icon*.png}"

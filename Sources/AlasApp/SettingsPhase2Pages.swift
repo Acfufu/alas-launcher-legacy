@@ -5,6 +5,7 @@ import AlasCore
 
 struct EmulatorSettingsPage: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.locale) private var locale
 
     var body: some View {
         Form {
@@ -24,8 +25,11 @@ struct EmulatorSettingsPage: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 if model.settings.emulatorControlTier == .selfheal {
+                    let state = model.selfHealActive
+                        ? String(localized: LocalizedStringResource("active", locale: locale))
+                        : String(localized: LocalizedStringResource("idle/starting", locale: locale))
                     Label(
-                        "Self-heal poller: \(model.selfHealActive ? "active" : "idle/starting") — crashed AVDs auto-revive after 300s minimum uptime; crash loops halt for manual start.",
+                        "Self-heal poller: \(state) — crashed AVDs auto-revive after 300s minimum uptime; crash loops halt for manual start.",
                         systemImage: "heart.text.square"
                     )
                     .font(.caption)
@@ -59,11 +63,15 @@ struct EmulatorSettingsPage: View {
                     LabeledContent("Tier", value: snapshot.tier.rawValue)
                     LabeledContent(
                         "MaaEnd",
-                        value: snapshot.maaendPresent ? "running (mutex active)" : "absent"
+                        value: snapshot.maaendPresent
+                            ? String(localized: LocalizedStringResource("running (mutex active)", locale: locale))
+                            : String(localized: LocalizedStringResource("absent", locale: locale))
                     )
                     LabeledContent(
                         "AVDs",
-                        value: "\(snapshot.avds.filter(\.running).count) running / \(snapshot.avds.count) total"
+                        value: String(localized: LocalizedStringResource("\(snapshot.avds.filter(\.running).count) running / \(snapshot.avds.count) total",
+                            locale: locale
+                        ))
                     )
                 } else {
                     HStack(spacing: 8) {
@@ -86,11 +94,15 @@ struct EmulatorSettingsPage: View {
     private var tierDescription: String {
         switch model.settings.emulatorControlTier {
         case .readonly:
-            return "Monitor only — start, stop and mode switch are refused."
+            return String(localized: LocalizedStringResource("Monitor only — start, stop and mode switch are refused.", locale: locale))
         case .manual:
-            return "Manual start/stop allowed; the MaaEnd mutex blocks non-exempt starts while MaaEnd is running."
+            return String(localized: LocalizedStringResource("Manual start/stop allowed; the MaaEnd mutex blocks non-exempt starts while MaaEnd is running.",
+                locale: locale
+            ))
         case .selfheal:
-            return "Manual control plus automatic crash revival (guarded by the 300s crash-loop breaker)."
+            return String(localized: LocalizedStringResource("Manual control plus automatic crash revival (guarded by the 300s crash-loop breaker).",
+                locale: locale
+            ))
         }
     }
 }
@@ -99,6 +111,7 @@ struct EmulatorSettingsPage: View {
 
 struct MaintenanceSettingsPage: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.locale) private var locale
 
     var body: some View {
         Form {
@@ -154,7 +167,7 @@ struct MaintenanceSettingsPage: View {
                     Button {
                         Task { await model.cleanLogsNow() }
                     } label: {
-                        Label("立即清理 (Clean Now)", systemImage: "trash")
+                        Label("Clean Now", systemImage: "trash")
                     }
                     .buttonStyle(.glassProminent)
                     .disabled(model.logRetentionBusy)
@@ -175,7 +188,10 @@ struct MaintenanceSettingsPage: View {
 
             if let report = model.logRetentionLastReport {
                 Section("Retention report") {
-                    LabeledContent("Deleted", value: "\(report.deletedCount) item(s)")
+                    LabeledContent(
+                        "Deleted",
+                        value: String(localized: LocalizedStringResource("\(report.deletedCount) item(s)", locale: locale))
+                    )
                     LabeledContent(
                         "Freed",
                         value: AppModel.formatBytes(report.deletedBytes)
@@ -184,9 +200,20 @@ struct MaintenanceSettingsPage: View {
                         "Preserved",
                         value: model.logRetentionLastPreservedCount.map(String.init) ?? "—"
                     )
-                    LabeledContent("Planned", value: "\(report.plannedCount) item(s)")
-                    LabeledContent("Failed", value: "\(report.failedPaths.count) item(s)")
-                    LabeledContent("Budgets", value: "\(report.budgets.days) days / \(String(format: "%.2f", report.budgets.sizeLimitGB)) GB")
+                    LabeledContent(
+                        "Planned",
+                        value: String(localized: LocalizedStringResource("\(report.plannedCount) item(s)", locale: locale))
+                    )
+                    LabeledContent(
+                        "Failed",
+                        value: String(localized: LocalizedStringResource("\(report.failedPaths.count) item(s)", locale: locale))
+                    )
+                    LabeledContent(
+                        "Budgets",
+                        value: String(localized: LocalizedStringResource("\(report.budgets.days) days / \(String(format: "%.2f", report.budgets.sizeLimitGB)) GB",
+                            locale: locale
+                        ))
+                    )
                     LabeledContent("Timestamp", value: report.timestamp.formatted(date: .abbreviated, time: .standard))
                     if !report.failedPaths.isEmpty {
                         Text(report.failedPaths.joined(separator: "\n"))
@@ -205,6 +232,7 @@ struct MaintenanceSettingsPage: View {
 
 struct NotificationsSettingsPage: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.locale) private var locale
 
     var body: some View {
         Form {
@@ -274,7 +302,7 @@ struct NotificationsSettingsPage: View {
                                 Text(delivery.payload.content)
                                     .font(.caption)
                                     .lineLimit(2)
-                                Text(outcomeLabel(delivery.outcome))
+                                Text(outcomeLabel(delivery.outcome, locale: locale))
                                     .font(.caption2)
                                     .foregroundStyle(.secondary)
                             }
@@ -286,19 +314,21 @@ struct NotificationsSettingsPage: View {
         .formStyle(.grouped)
     }
 
-    private func outcomeLabel(_ outcome: OnePushRelayOutcome) -> String {
+    private func outcomeLabel(_ outcome: OnePushRelayOutcome, locale: Locale) -> String {
         switch outcome {
         case .skippedDisabled:
-            return "skipped: relay disabled"
+            return String(localized: LocalizedStringResource("skipped: relay disabled", locale: locale))
         case .skippedUnconfigured:
-            return "skipped: OnePush provider not configured"
+            return String(localized: LocalizedStringResource("skipped: OnePush provider not configured", locale: locale))
         case .skippedEmptyContent:
-            return "skipped: empty content"
+            return String(localized: LocalizedStringResource("skipped: empty content", locale: locale))
         case .sent(let result):
-            if result.pushed { return "sent via OnePush" }
-            return result.configured ? "sent (not pushed)" : "skipped: OnePush not configured"
+            if result.pushed { return String(localized: LocalizedStringResource("sent via OnePush", locale: locale)) }
+            return result.configured
+                ? String(localized: LocalizedStringResource("sent (not pushed)", locale: locale))
+                : String(localized: LocalizedStringResource("skipped: OnePush not configured", locale: locale))
         case .failed(let message):
-            return "failed: \(message)"
+            return String(localized: LocalizedStringResource("failed: \(message)", locale: locale))
         }
     }
 }
@@ -307,12 +337,15 @@ struct NotificationsSettingsPage: View {
 
 struct DiagnosticsSettingsPage: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.locale) private var locale
 
     var body: some View {
         Form {
             Section("Local MCP server") {
                 LabeledContent("Bundled server") {
-                    Text(model.bundledMCPServerPath ?? "Resources/mcp/mcp_server.py missing from bundle")
+                    Text(model.bundledMCPServerPath ?? String(localized: LocalizedStringResource("Resources/mcp/mcp_server.py missing from bundle",
+                        locale: locale
+                    )))
                         .font(.caption.monospaced())
                         .textSelection(.enabled)
                         .foregroundStyle(model.bundledMCPServerPath == nil ? .red : .primary)
@@ -373,7 +406,12 @@ struct DiagnosticsSettingsPage: View {
                     value: model.paths.stateDir.appendingPathComponent(NotificationHub.stateFileName).path
                 )
                 LabeledContent("OCR backend", value: model.ocrBackendLabel)
-                LabeledContent("ANE weights", value: model.aneWeightsAvailable ? "present" : "missing")
+                LabeledContent(
+                    "ANE weights",
+                    value: model.aneWeightsAvailable
+                        ? String(localized: LocalizedStringResource("present", locale: locale))
+                        : String(localized: LocalizedStringResource("missing", locale: locale))
+                )
             }
 
             Section("Keyboard shortcuts") {
@@ -387,7 +425,7 @@ struct DiagnosticsSettingsPage: View {
         .formStyle(.grouped)
     }
 
-    private func shortcutRow(_ title: String, _ keys: String) -> some View {
+    private func shortcutRow(_ title: LocalizedStringKey, _ keys: String) -> some View {
         HStack {
             Text(title)
             Spacer()

@@ -28,28 +28,53 @@ public enum InstanceNameValidator {
         + "Forbidden: \\ / : * ? \" < > | . and control characters. "
         + "Max 64 characters; names starting with \"template\" are reserved."
 
+    /// Structured validation result so the UI can localize its own message
+    /// while the English text remains the canonical core-produced string.
+    public enum Issue: Equatable, Sendable {
+        case empty
+        case surroundingWhitespace
+        case invalidCharacter(String)
+        case invalidName(String)
+        case reserved
+        case tooLong
+
+        public var message: String {
+            switch self {
+            case .empty:
+                return "Empty name"
+            case .surroundingWhitespace:
+                return "Name must not have leading or trailing whitespace"
+            case .invalidCharacter(let name):
+                return "Invalid characters in name: \(name)"
+            case .invalidName(let name):
+                return "Invalid instance name: \(name)"
+            case .reserved:
+                return "Reserved name: template"
+            case .tooLong:
+                return "Name too long (max \(InstanceNameValidator.maxNameLength) characters)"
+            }
+        }
+    }
+
+    /// Returns the first rule `name` violates, or `nil` when valid.
+    public static func issue(in name: String) -> Issue? {
+        if name.isEmpty { return .empty }
+        if name != name.trimmingCharacters(in: .whitespacesAndNewlines) {
+            return .surroundingWhitespace
+        }
+        if containsInvalidCharacter(name) { return .invalidCharacter(name) }
+        if name == "." || name == ".." || name.hasPrefix(".") || name.contains("..") {
+            return .invalidName(name)
+        }
+        if isTemplateName(name) { return .reserved }
+        if name.contains(".") { return .invalidCharacter(name) }
+        if name.unicodeScalars.count > maxNameLength { return .tooLong }
+        return nil
+    }
+
     /// Returns an error message when `name` is not legal, or `nil` when valid.
     public static func validate(_ name: String) -> String? {
-        if name.isEmpty { return "Empty name" }
-        if name != name.trimmingCharacters(in: .whitespacesAndNewlines) {
-            return "Name must not have leading or trailing whitespace"
-        }
-        if containsInvalidCharacter(name) {
-            return "Invalid characters in name: \(name)"
-        }
-        if name == "." || name == ".." || name.hasPrefix(".") || name.contains("..") {
-            return "Invalid instance name: \(name)"
-        }
-        if isTemplateName(name) {
-            return "Reserved name: template"
-        }
-        if name.contains(".") {
-            return "Invalid characters in name: \(name)"
-        }
-        if name.unicodeScalars.count > maxNameLength {
-            return "Name too long (max \(maxNameLength) characters)"
-        }
-        return nil
+        issue(in: name)?.message
     }
 
     /// `template` and every `template*` name are reserved/read-only.

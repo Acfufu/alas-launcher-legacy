@@ -61,6 +61,13 @@ extension JSONValue {
     }
 
     var displayText: String {
+        displayText(locale: .current)
+    }
+
+    /// Localized summary for shell display. Pass the SwiftUI environment
+    /// locale at view call sites so collection placeholders follow the
+    /// selected shell language.
+    func displayText(locale: Locale) -> String {
         switch self {
         case .null: return ""
         case .bool(let value): return value ? "true" : "false"
@@ -71,8 +78,8 @@ extension JSONValue {
             }
             return String(value)
         case .string(let value): return value
-        case .array(let value): return "[\(value.count) items]"
-        case .object(let value): return "{\(value.count) keys}"
+        case .array(let value): return String(localized: LocalizedStringResource("[\(value.count) items]", locale: locale))
+        case .object(let value): return String(localized: LocalizedStringResource("{\(value.count) keys}", locale: locale))
         }
     }
 }

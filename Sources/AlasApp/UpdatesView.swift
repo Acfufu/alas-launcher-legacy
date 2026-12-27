@@ -3,6 +3,7 @@ import AlasCore
 
 struct UpdatesView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.locale) private var locale
 
     var body: some View {
         ScrollView {
@@ -80,7 +81,7 @@ struct UpdatesView: View {
                     infoChip("OCR", health.ocrBackend ?? "—")
                     if let port = health.port { infoChip("Port", "\(port)") }
                     if let uptime = health.uptimeSeconds {
-                        infoChip("Uptime", String(format: "%.0fs", uptime))
+                        infoChip("Uptime", String(format: String(localized: LocalizedStringResource("%.0fs", locale: locale)), uptime))
                     }
                 }
             }
@@ -149,24 +150,24 @@ struct UpdatesView: View {
     }
 
     private var progressTitle: String {
-        if model.isSyncing { return "Updating…" }
+        if model.isSyncing { return String(localized: LocalizedStringResource("Updating…", locale: locale)) }
         if model.phase.isBusy { return model.phase.message }
-        return "Sync progress"
+        return String(localized: LocalizedStringResource("Sync progress", locale: locale))
     }
 
     private func phaseLabel(_ phase: SyncPhase) -> String {
         switch phase {
-        case .idle: return "idle"
-        case .checking: return "checking"
-        case .fetching: return "fetching"
-        case .resolvingCandidate: return "resolving candidate"
-        case .resetting(let sha): return "resetting to \(sha.prefix(10))"
-        case .applyingPatch(let file, let index, let total): return "applying patch \(index)/\(total): \(file)"
-        case .copyingOverlay(let count): return "copying overlay (\(count) files)"
-        case .runningSmoke: return "running import smoke"
-        case .committing(let sha): return "committing \(sha.prefix(10))"
-        case .rollingBack(let sha): return "rolling back to \(sha.prefix(10))"
-        case .finished(let result): return "finished: \(result.status.rawValue)"
+        case .idle: return String(localized: LocalizedStringResource("idle", locale: locale))
+        case .checking: return String(localized: LocalizedStringResource("checking", locale: locale))
+        case .fetching: return String(localized: LocalizedStringResource("fetching", locale: locale))
+        case .resolvingCandidate: return String(localized: LocalizedStringResource("resolving candidate", locale: locale))
+        case .resetting(let sha): return String(localized: LocalizedStringResource("resetting to \(sha.prefix(10))", locale: locale))
+        case .applyingPatch(let file, let index, let total): return String(localized: LocalizedStringResource("applying patch \(index)/\(total): \(file)", locale: locale))
+        case .copyingOverlay(let count): return String(localized: LocalizedStringResource("copying overlay (\(count) files)", locale: locale))
+        case .runningSmoke: return String(localized: LocalizedStringResource("running import smoke", locale: locale))
+        case .committing(let sha): return String(localized: LocalizedStringResource("committing \(sha.prefix(10))", locale: locale))
+        case .rollingBack(let sha): return String(localized: LocalizedStringResource("rolling back to \(sha.prefix(10))", locale: locale))
+        case .finished(let result): return String(localized: LocalizedStringResource("finished: \(result.status.rawValue)", locale: locale))
         }
     }
 
@@ -200,7 +201,7 @@ struct UpdatesView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     ForEach(Array(manifest.patches.enumerated()), id: \.offset) { index, entry in
                         HStack(alignment: .top, spacing: 10) {
-                            Text("\(index + 1)")
+                            Text(verbatim: "\(index + 1)")
                                 .font(.caption.monospacedDigit().weight(.semibold))
                                 .frame(width: 22, alignment: .trailing)
                                 .foregroundStyle(.secondary)
@@ -262,13 +263,13 @@ struct UpdatesView: View {
         let text: String
         let tint: Color
         if isFailed {
-            text = "failed"
+            text = String(localized: LocalizedStringResource("failed", locale: locale))
             tint = .red
         } else if model.patchesApplied {
-            text = "applied"
+            text = String(localized: LocalizedStringResource("applied", locale: locale))
             tint = .green
         } else {
-            text = "pending"
+            text = String(localized: LocalizedStringResource("pending", locale: locale))
             tint = .secondary
         }
         return Text(text)
@@ -297,7 +298,7 @@ struct UpdatesView: View {
                             .foregroundStyle(.secondary)
                     }
                 }
-                Text(result.message.isEmpty ? "No message" : result.message)
+                Text(result.message.isEmpty ? String(localized: LocalizedStringResource("No message", locale: locale)) : result.message)
                     .font(.callout)
                     .textSelection(.enabled)
                 HStack(spacing: 16) {
@@ -393,28 +394,35 @@ struct UpdatesView: View {
                 icon: "arrow.uturn.backward.circle.fill",
                 tint: .green,
                 title: "Rolled back",
-                message: "Tree restored to \(sha.prefix(12)) and last-good patch bundle re-applied (\(patchesApplied.joined(separator: ", ")); source: \(bundleSource))."
+                message: String(localized: LocalizedStringResource("Tree restored to \(sha.prefix(12)) and last-good patch bundle re-applied (\(patchesApplied.joined(separator: ", ")); source: \(bundleSource)).",
+                    locale: locale
+                ))
             )
         case .restoredTreeOnly(let sha, let note):
             noticeRow(
                 icon: "arrow.uturn.backward.circle.fill",
                 tint: .orange,
                 title: "Tree rolled back only",
-                message: "Tree restored to \(sha.prefix(12)), but no last-good patch bundle was re-applied: \(note)"
+                message: String(localized: LocalizedStringResource("Tree restored to \(sha.prefix(12)), but no last-good patch bundle was re-applied: \(note)",
+                    locale: locale
+                ))
             )
         case .failed(let sha, let message):
+            let detail = message + (sha.map { " (target \($0.prefix(12)))" } ?? "")
             noticeRow(
                 icon: "exclamationmark.triangle.fill",
                 tint: .red,
                 title: "Rollback failed",
-                message: "Rollback failed\(sha.map { " (target \($0.prefix(12)))" } ?? ""): \(message). The upstream tree may be inconsistent — run Update Now to repair."
+                message: String(localized: LocalizedStringResource("Rollback failed: \(detail). The upstream tree may be inconsistent — run Update Now to repair.",
+                    locale: locale
+                ))
             )
         }
     }
 
     // MARK: Components
 
-    private func noticeRow(icon: String, tint: Color, title: String, message: String) -> some View {
+    private func noticeRow(icon: String, tint: Color, title: LocalizedStringKey, message: String) -> some View {
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: icon)
                 .foregroundStyle(tint)
@@ -433,7 +441,7 @@ struct UpdatesView: View {
         .background(tint.opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
     }
 
-    private func diagnosticRow(_ title: String, _ value: String, tint: Color) -> some View {
+    private func diagnosticRow(_ title: LocalizedStringKey, _ value: String, tint: Color) -> some View {
         HStack(alignment: .top, spacing: 8) {
             Text(title)
                 .font(.caption.weight(.semibold))
@@ -447,7 +455,7 @@ struct UpdatesView: View {
         }
     }
 
-    private func stat(_ title: String, _ value: String, mono: Bool = true) -> some View {
+    private func stat(_ title: LocalizedStringKey, _ value: String, mono: Bool = true) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title)
                 .font(.caption)
@@ -461,7 +469,7 @@ struct UpdatesView: View {
         }
     }
 
-    private func infoChip(_ title: String, _ value: String) -> some View {
+    private func infoChip(_ title: LocalizedStringKey, _ value: String) -> some View {
         HStack(spacing: 5) {
             Text(title).font(.caption).foregroundStyle(.secondary)
             Text(value).font(.caption.monospacedDigit().weight(.medium))

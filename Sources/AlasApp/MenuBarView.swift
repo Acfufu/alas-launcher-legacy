@@ -1,10 +1,12 @@
 import SwiftUI
 import AppKit
+import AlasCore
 
 struct MenuBarView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openWindow) private var openWindow
     @Environment(\.openSettings) private var openSettings
+    @Environment(\.locale) private var locale
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -76,11 +78,15 @@ struct MenuBarView: View {
     private var statusTitle: String {
         if let instance = model.currentInstance {
             if instance.alive {
-                if model.isMainLoopRunning { return "Scheduler running (\(instance.name))" }
-                return "Tool running: \(instance.runningFunc ?? "?")"
+                if model.isMainLoopRunning {
+                    return String(localized: LocalizedStringResource("Scheduler running (\(instance.name))", locale: locale))
+                }
+                return String(localized: LocalizedStringResource("Tool running: \(instance.runningFunc ?? "—")", locale: locale))
             }
-            if instance.state == 3 { return "Instance error (\(instance.name))" }
-            if model.isBridgeRunning { return "Engine online — idle" }
+            if instance.state == 3 {
+                return String(localized: LocalizedStringResource("Instance error (\(instance.name))", locale: locale))
+            }
+            if model.isBridgeRunning { return String(localized: LocalizedStringResource("Engine online — idle", locale: locale)) }
         }
         return model.menuBarStatusTitle
     }
@@ -89,12 +95,12 @@ struct MenuBarView: View {
         if model.phase.isBusy { return model.phase.message }
         if case .failed(let message) = model.phase { return message }
         if let pid = model.currentInstance?.pid ?? model.scheduler?.pid {
-            return "pid \(pid)"
+            return String(localized: LocalizedStringResource("pid \(pid)", locale: locale))
         }
         return nil
     }
 
-    private func badge(_ text: String) -> some View {
+    private func badge(_ text: LocalizedStringKey) -> some View {
         Text(text)
             .font(.caption2.weight(.medium))
             .padding(.horizontal, 7)
@@ -227,7 +233,7 @@ struct MenuBarView: View {
             }
             let waitingCount = model.scheduler?.waiting.count ?? 0
             if waitingCount > 0 {
-                Text("Waiting: \(waitingCount) task\(waitingCount == 1 ? "" : "s")")
+                Text(waitingCount == 1 ? "Waiting: \(waitingCount) task" : "Waiting: \(waitingCount) tasks")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -262,11 +268,15 @@ struct MenuBarView: View {
                             Text(avd.name)
                                 .font(.caption.weight(.medium))
                                 .lineLimit(1)
-                            Text(avd.running ? (avd.mode?.rawValue ?? "running") : "stopped")
+                            Text(
+                                avd.running
+                                    ? avdModeText(avd.mode)
+                                    : String(localized: LocalizedStringResource("stopped", locale: locale))
+                            )
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                             if avd.running, let port = avd.effectivePort {
-                                Text(":\(port)")
+                                Text(verbatim: ":\(port)")
                                     .font(.caption2.monospacedDigit())
                                     .foregroundStyle(.secondary)
                             }
@@ -321,7 +331,7 @@ struct MenuBarView: View {
                 HStack {
                     Label("Preferences…", systemImage: "gearshape")
                     Spacer()
-                    Text("⌘,")
+                    Text(verbatim: "⌘,")
                         .foregroundStyle(.secondary)
                 }
             }
@@ -342,5 +352,13 @@ struct MenuBarView: View {
     private func openMainWindow() {
         openWindow(id: "main")
         AppDelegateBridge.showMainWindow()
+    }
+
+    private func avdModeText(_ mode: EmulatorRunMode?) -> String {
+        switch mode {
+        case .headless: return String(localized: LocalizedStringResource("headless", locale: locale))
+        case .windowed: return String(localized: LocalizedStringResource("windowed", locale: locale))
+        case .none: return String(localized: LocalizedStringResource("running", locale: locale))
+        }
     }
 }

@@ -17,6 +17,7 @@ private struct RenameDraft: Identifiable {
 
 struct InstancesView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.locale) private var locale
 
     @State private var showCreate = false
     @State private var createName = ""
@@ -175,7 +176,12 @@ struct InstancesView: View {
             }
 
             HStack(alignment: .top, spacing: 18) {
-                field("Alive", instance.alive ? "yes" : "no")
+                field(
+                    "Alive",
+                    instance.alive
+                        ? String(localized: LocalizedStringResource("yes", locale: locale))
+                        : String(localized: LocalizedStringResource("no", locale: locale))
+                )
                 field("Running func", instance.runningFunc ?? "—")
                 field("PID", instance.pid.map(String.init) ?? "—")
                 field("Modified", instance.modified ?? "—", truncate: true)
@@ -185,7 +191,7 @@ struct InstancesView: View {
             HStack(spacing: 8) {
                 Button {
                     model.selectedInstance = instance.name
-                    model.instancesActionMessage = "Selected instance \(instance.name)"
+                    model.instancesActionMessage = String(localized: LocalizedStringResource("Selected instance \(instance.name)", locale: locale))
                 } label: {
                     Label("Use", systemImage: "checkmark.circle")
                 }
@@ -233,7 +239,7 @@ struct InstancesView: View {
         )
     }
 
-    private func badge(_ text: String, tint: Color) -> some View {
+    private func badge(_ text: LocalizedStringKey, tint: Color) -> some View {
         Text(text)
             .font(.caption2.weight(.medium))
             .padding(.horizontal, 7)
@@ -242,9 +248,10 @@ struct InstancesView: View {
             .foregroundStyle(tint)
     }
 
-    private func field(_ title: String, _ value: String, truncate: Bool = false) -> some View {
+    private func field(_ title: LocalizedStringKey, _ value: String, truncate: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(title.uppercased())
+            Text(title)
+                .textCase(.uppercase)
                 .font(.caption2.weight(.semibold))
                 .foregroundStyle(.secondary)
             Text(value)
@@ -259,7 +266,7 @@ struct InstancesView: View {
 
     private var createSheet: some View {
         let trimmed = InstanceNameValidator.normalized(createName)
-        let validation = InstanceNameValidator.validate(trimmed)
+        let validation = InstanceNameValidator.issue(in: trimmed)
         return VStack(alignment: .leading, spacing: 14) {
             Text("New Instance")
                 .font(.title2.weight(.semibold))
@@ -270,12 +277,12 @@ struct InstancesView: View {
                 .textFieldStyle(.roundedBorder)
                 .onSubmit { submitCreate() }
             if !trimmed.isEmpty, let validation {
-                Label(validation, systemImage: "exclamationmark.triangle.fill")
+                Label(localizedInstanceNameIssue(validation, locale: locale), systemImage: "exclamationmark.triangle.fill")
                     .font(.caption)
                     .foregroundStyle(.orange)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            Text(InstanceNameValidator.legalCharactersHint)
+            Text(localizedInstanceNameHint(locale: locale))
                 .font(.caption2)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -299,8 +306,8 @@ struct InstancesView: View {
 
     private func submitCreate() {
         let trimmed = InstanceNameValidator.normalized(createName)
-        if let validation = InstanceNameValidator.validate(trimmed) {
-            createError = validation
+        if let validation = InstanceNameValidator.issue(in: trimmed) {
+            createError = localizedInstanceNameIssue(validation, locale: locale)
             return
         }
         Task {
@@ -317,7 +324,7 @@ struct InstancesView: View {
 
     private func renameSheet(_ target: InstanceSummary) -> some View {
         let trimmed = InstanceNameValidator.normalized(renameName)
-        let validation = InstanceNameValidator.validate(trimmed)
+        let validation = InstanceNameValidator.issue(in: trimmed)
         return VStack(alignment: .leading, spacing: 14) {
             Text("Rename \"\(target.name)\"")
                 .font(.title2.weight(.semibold))
@@ -328,12 +335,12 @@ struct InstancesView: View {
                 .textFieldStyle(.roundedBorder)
                 .onSubmit { submitRename(target) }
             if !trimmed.isEmpty, let validation {
-                Label(validation, systemImage: "exclamationmark.triangle.fill")
+                Label(localizedInstanceNameIssue(validation, locale: locale), systemImage: "exclamationmark.triangle.fill")
                     .font(.caption)
                     .foregroundStyle(.orange)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            Text(InstanceNameValidator.legalCharactersHint)
+            Text(localizedInstanceNameHint(locale: locale))
                 .font(.caption2)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -360,8 +367,8 @@ struct InstancesView: View {
 
     private func submitRename(_ target: InstanceSummary) {
         let trimmed = InstanceNameValidator.normalized(renameName)
-        if let validation = InstanceNameValidator.validate(trimmed) {
-            renameError = validation
+        if let validation = InstanceNameValidator.issue(in: trimmed) {
+            renameError = localizedInstanceNameIssue(validation, locale: locale)
             return
         }
         Task {
@@ -378,7 +385,7 @@ struct InstancesView: View {
 
     private func importSheet(_ draft: ImportDraft) -> some View {
         let trimmed = InstanceNameValidator.normalized(importTargetName)
-        let validation = InstanceNameValidator.validate(trimmed)
+        let validation = InstanceNameValidator.issue(in: trimmed)
         return VStack(alignment: .leading, spacing: 14) {
             Text("Import Instance")
                 .font(.title2.weight(.semibold))
@@ -388,12 +395,12 @@ struct InstancesView: View {
             TextField("Target instance name", text: $importTargetName)
                 .textFieldStyle(.roundedBorder)
             if !trimmed.isEmpty, let validation {
-                Label(validation, systemImage: "exclamationmark.triangle.fill")
+                Label(localizedInstanceNameIssue(validation, locale: locale), systemImage: "exclamationmark.triangle.fill")
                     .font(.caption)
                     .foregroundStyle(.orange)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            Text(InstanceNameValidator.legalCharactersHint)
+            Text(localizedInstanceNameHint(locale: locale))
                 .font(.caption2)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -422,8 +429,8 @@ struct InstancesView: View {
 
     private func submitImport(_ draft: ImportDraft) {
         let trimmed = InstanceNameValidator.normalized(importTargetName)
-        if let validation = InstanceNameValidator.validate(trimmed) {
-            importError = validation
+        if let validation = InstanceNameValidator.issue(in: trimmed) {
+            importError = localizedInstanceNameIssue(validation, locale: locale)
             return
         }
         let overwrite = importOverwrite
@@ -447,7 +454,7 @@ struct InstancesView: View {
 
     private func openImportPanel() {
         let panel = NSOpenPanel()
-        panel.title = "Import instance config JSON"
+        panel.title = String(localized: LocalizedStringResource("Import instance config JSON", locale: locale))
         panel.allowedContentTypes = [UTType.json]
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
@@ -465,7 +472,9 @@ struct InstancesView: View {
             importDraft = ImportDraft(suggestedName: suggested, config: config, sourceURL: url)
         } catch {
             model.instancesError =
-                "Import failed: \(url.lastPathComponent) is not a JSON object config (\(error.localizedDescription))"
+                String(localized: LocalizedStringResource("Import failed: \(url.lastPathComponent) is not a JSON object config (\(error.localizedDescription))",
+                    locale: locale
+                ))
         }
     }
 
@@ -495,7 +504,7 @@ struct InstancesView: View {
         VStack(alignment: .leading, spacing: 6) {
             Label("Instance rules", systemImage: "info.circle")
                 .font(.callout.weight(.medium))
-            Text(InstanceNameValidator.legalCharactersHint)
+            Text(localizedInstanceNameHint(locale: locale))
                 .font(.caption)
                 .foregroundStyle(.secondary)
             Text("`template` is read-only and hard-protected by both this UI and the bridge (rename/delete are refused with HTTP 403). Export/import round-trips config JSON; import clears the emulator serial by default.")
@@ -529,11 +538,11 @@ struct InstancesView: View {
 
     private func stateLabel(_ state: Int) -> String {
         switch state {
-        case 1: return "RUNNING"
-        case 2: return "IDLE"
-        case 3: return "ERROR"
-        case 4: return "UPDATE"
-        default: return "STATE \(state)"
+        case 1: return String(localized: LocalizedStringResource("RUNNING", locale: locale))
+        case 2: return String(localized: LocalizedStringResource("IDLE", locale: locale))
+        case 3: return String(localized: LocalizedStringResource("ERROR", locale: locale))
+        case 4: return String(localized: LocalizedStringResource("UPDATE", locale: locale))
+        default: return String(localized: LocalizedStringResource("STATE \(state)", locale: locale))
         }
     }
 
@@ -545,5 +554,30 @@ struct InstancesView: View {
         case 4: return .blue
         default: return .primary
         }
+    }
+}
+
+
+func localizedInstanceNameHint(locale: Locale) -> String {
+    String(localized: LocalizedStringResource(
+        "Use letters, digits, CJK characters, spaces, - or _. Forbidden: \\ / : * ? \" < > | . and control characters. Max 64 characters; names starting with \"template\" are reserved.",
+        locale: locale
+    ))
+}
+
+func localizedInstanceNameIssue(_ issue: InstanceNameValidator.Issue, locale: Locale) -> String {
+    switch issue {
+    case .empty:
+        return String(localized: LocalizedStringResource("Empty name", locale: locale))
+    case .surroundingWhitespace:
+        return String(localized: LocalizedStringResource("Name must not have leading or trailing whitespace", locale: locale))
+    case .invalidCharacter(let name):
+        return String(localized: LocalizedStringResource("Invalid characters in name: \(name)", locale: locale))
+    case .invalidName(let name):
+        return String(localized: LocalizedStringResource("Invalid instance name: \(name)", locale: locale))
+    case .reserved:
+        return String(localized: LocalizedStringResource("Reserved name: template", locale: locale))
+    case .tooLong:
+        return String(localized: LocalizedStringResource("Name too long (max \(InstanceNameValidator.maxNameLength) characters)", locale: locale))
     }
 }

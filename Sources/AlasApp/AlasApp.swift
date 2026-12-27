@@ -10,6 +10,7 @@ struct AlasApp: App {
         Window("Alas", id: "main") {
             MainWindowView()
                 .environment(model)
+                .environment(\.locale, model.appLocale)
                 .task { await model.bootstrap() }
         }
         .defaultSize(width: 1180, height: 760)
@@ -19,6 +20,7 @@ struct AlasApp: App {
         MenuBarExtra {
             MenuBarView()
                 .environment(model)
+                .environment(\.locale, model.appLocale)
         } label: {
             Image(systemName: model.menuBarSymbol)
         }
@@ -27,63 +29,65 @@ struct AlasApp: App {
         Settings {
             SettingsView()
                 .environment(model)
+                .environment(\.locale, model.appLocale)
         }
     }
 
     @CommandsBuilder
     private var appCommands: some Commands {
+        let locale = model.appLocale
         CommandGroup(replacing: .newItem) {}
         CommandGroup(replacing: .appTermination) {
-            Button("Quit Alas") {
+            Button(String(localized: LocalizedStringResource("Quit Alas", locale: locale))) {
                 model.confirmAndQuit()
             }
             .keyboardShortcut("q", modifiers: .command)
         }
         CommandGroup(after: .windowList) {
-            Button("Show Main Window") {
+            Button(String(localized: LocalizedStringResource("Show Main Window", locale: locale))) {
                 AppDelegateBridge.showMainWindow()
             }
             .keyboardShortcut("0", modifiers: .command)
         }
-        CommandMenu("View") {
-            Button("Refresh") {
+        CommandMenu(String(localized: LocalizedStringResource("View", locale: locale))) {
+            Button(String(localized: LocalizedStringResource("Refresh", locale: locale))) {
                 Task { await model.manualRefresh() }
             }
             .keyboardShortcut("r", modifiers: .command)
-            Button("Clear Log View") {
+            Button(String(localized: LocalizedStringResource("Clear Log View", locale: locale))) {
                 model.clearCurrentLogView()
             }
             .keyboardShortcut("k", modifiers: .command)
             Divider()
-            Button("Emulators") {
+            Button(String(localized: LocalizedStringResource("Emulators", locale: locale))) {
                 model.selectedSection = .emulators
             }
-            Button("Instances") {
+            Button(String(localized: LocalizedStringResource("Instances", locale: locale))) {
                 model.selectedSection = .instances
             }
         }
-        CommandMenu("Engine") {
-            Button("Start Engine") {
+        CommandMenu(String(localized: LocalizedStringResource("Engine", locale: locale))) {
+            Button(String(localized: LocalizedStringResource("Start Engine", locale: locale))) {
                 Task { await model.startEngine() }
             }
             .disabled(model.phase.isBusy || model.isBridgeRunning)
-            Button("Restart Engine") {
+            Button(String(localized: LocalizedStringResource("Restart Engine", locale: locale))) {
                 Task { await model.restartEngine() }
             }
             .disabled(model.phase.isBusy)
             Divider()
-            Button("Start Scheduler") {
+            Button(String(localized: LocalizedStringResource("Start Scheduler", locale: locale))) {
                 Task { await model.startScheduler() }
             }
             .disabled(!model.canStartScheduler)
-            Button("Stop Scheduler") {
+            Button(String(localized: LocalizedStringResource("Stop Scheduler", locale: locale))) {
                 Task { await model.stopScheduler() }
             }
             .disabled(!model.canStopScheduler)
         }
         #if ALAS_DEV
-        CommandMenu("Developer") {
-            Button("Inject 5,000 Stress Log Lines") {
+        CommandMenu(String(localized: LocalizedStringResource("Developer", locale: locale))) {
+            Button(String(localized: LocalizedStringResource("Inject 5,000 Stress Log Lines", locale: locale))) {
                 model.injectSyntheticLogs(count: 5000)
             }
         }

@@ -14,16 +14,16 @@ struct SettingsView: View {
                 .tabItem { Label("Engine & OCR", systemImage: "cpu") }
                 .tag(1)
             EmulatorSettingsPage()
-                .tabItem { Label("模拟器", systemImage: "display") }
+                .tabItem { Label("Emulators", systemImage: "display") }
                 .tag(2)
             MaintenanceSettingsPage()
-                .tabItem { Label("维护与日志", systemImage: "trash") }
+                .tabItem { Label("Maintenance & Logs", systemImage: "trash") }
                 .tag(3)
             NotificationsSettingsPage()
-                .tabItem { Label("通知与告警", systemImage: "bell") }
+                .tabItem { Label("Notifications & Alerts", systemImage: "bell") }
                 .tag(4)
             DiagnosticsSettingsPage()
-                .tabItem { Label("MCP 与诊断", systemImage: "stethoscope") }
+                .tabItem { Label("MCP & Diagnostics", systemImage: "stethoscope") }
                 .tag(5)
         }
         .frame(minWidth: 660, minHeight: 500)
@@ -40,13 +40,13 @@ struct SettingsView: View {
                         model.updateSettings { $0.language = newValue }
                     }
                 )) {
-                    Text("Follow upstream (zh-CN)").tag(String?.none)
-                    Text("简体中文 (zh-CN)").tag(String?.some("zh-CN"))
-                    Text("繁體中文 (zh-TW)").tag(String?.some("zh-TW"))
+                    Text("Follow System").tag(String?.none)
+                    Text("Simplified Chinese (zh-CN)").tag(String?.some("zh-CN"))
+                    Text("Traditional Chinese (zh-TW)").tag(String?.some("zh-TW"))
                     Text("English (en-US)").tag(String?.some("en-US"))
-                    Text("日本語 (ja-JP)").tag(String?.some("ja-JP"))
+                    Text("Japanese (ja-JP)").tag(String?.some("ja-JP"))
                 }
-                Text("Used for task and setting labels via GET /api/v1/i18n/{lang}.")
+                Text("Sets the language for the app interface and task/setting labels. Task labels are fetched via GET /api/v1/i18n/{lang}.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

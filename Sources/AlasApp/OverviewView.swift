@@ -3,6 +3,7 @@ import AlasCore
 
 struct OverviewView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.locale) private var locale
 
     var body: some View {
         ScrollView {
@@ -102,9 +103,20 @@ struct OverviewView: View {
                 if let instance = model.currentInstance {
                     HStack(alignment: .top, spacing: 24) {
                         statusField("Instance", instance.name)
-                        statusField("State", stateLabel(instance.state), tint: stateColor(instance.state))
-                        statusField("Alive", instance.alive ? "Yes" : "No", tint: instance.alive ? .green : .secondary)
-                        statusField("Running Function", instance.runningFunc ?? (instance.alive ? "scheduler (booting)" : "—"))
+                        statusField("State", stateLabel(instance.state, locale: locale), tint: stateColor(instance.state))
+                        statusField(
+                            "Alive",
+                            instance.alive
+                                ? String(localized: LocalizedStringResource("Yes", locale: locale))
+                                : String(localized: LocalizedStringResource("No", locale: locale)),
+                            tint: instance.alive ? .green : .secondary
+                        )
+                        statusField(
+                            "Running Function",
+                            instance.runningFunc ?? (instance.alive
+                                ? String(localized: LocalizedStringResource("scheduler (booting)", locale: locale))
+                                : "—")
+                        )
                         statusField("PID", instance.pid.map(String.init) ?? "—")
                         if let mod = instance.mod, !mod.isEmpty {
                             statusField("Mod", mod)
@@ -114,7 +126,12 @@ struct OverviewView: View {
             }
             Divider()
             HStack(spacing: 16) {
-                infoChip("Bridge", model.isBridgeRunning ? "running" : "stopped")
+                infoChip(
+                    "Bridge",
+                    model.isBridgeRunning
+                        ? String(localized: LocalizedStringResource("running", locale: locale))
+                        : String(localized: LocalizedStringResource("stopped", locale: locale))
+                )
                 infoChip("Port", "\(model.runtimeInfo?.port ?? model.settings.port)")
                 infoChip("OCR", model.ocrBackendLabel)
                 if let sha = model.health?.upstreamSHA, !sha.isEmpty {
@@ -182,12 +199,13 @@ struct OverviewView: View {
     }
 
     private var liveText: String {
-        if !model.isBridgeRunning { return "Offline" }
+        if !model.isBridgeRunning { return String(localized: LocalizedStringResource("Offline", locale: locale)) }
         switch model.connectionState {
-        case .connected: return "Live"
-        case .connecting: return "Connecting…"
-        case .reconnecting(let attempt, _): return "Reconnecting (\(attempt))"
-        case .offline: return "Offline"
+        case .connected: return String(localized: LocalizedStringResource("Live", locale: locale))
+        case .connecting: return String(localized: LocalizedStringResource("Connecting…", locale: locale))
+        case .reconnecting(let attempt, _):
+            return String(localized: LocalizedStringResource("Reconnecting (\(attempt))", locale: locale))
+        case .offline: return String(localized: LocalizedStringResource("Offline", locale: locale))
         }
     }
 
@@ -234,11 +252,15 @@ struct OverviewView: View {
                                 .frame(width: 8, height: 8)
                             Text(avd.name)
                                 .font(.callout.weight(.medium))
-                            Text(avd.running ? (avd.mode?.rawValue ?? "running") : "stopped")
+                            Text(
+                                avd.running
+                                    ? avdModeLabel(avd.mode, locale: locale)
+                                    : String(localized: LocalizedStringResource("stopped", locale: locale))
+                            )
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                             if let port = avd.effectivePort {
-                                Text(":\(port)")
+                                Text(verbatim: ":\(port)")
                                     .font(.caption.monospacedDigit())
                                     .foregroundStyle(.secondary)
                             }
@@ -411,11 +433,11 @@ struct OverviewView: View {
     }
 
     private func taskColumn(
-        title: String,
+        title: LocalizedStringKey,
         systemImage: String,
         tint: Color,
         tasks: [SchedulerTask],
-        emptyText: String
+        emptyText: LocalizedStringKey
     ) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
@@ -424,7 +446,7 @@ struct OverviewView: View {
                 Text(title)
                     .font(.headline)
                 Spacer()
-                Text("\(tasks.count)")
+                Text(verbatim: "\(tasks.count)")
                     .font(.caption.monospacedDigit().weight(.semibold))
                     .padding(.horizontal, 7)
                     .padding(.vertical, 2)
@@ -479,7 +501,7 @@ struct OverviewView: View {
 
     // MARK: Helpers
 
-    private func statusField(_ title: String, _ value: String, tint: Color = .primary) -> some View {
+    private func statusField(_ title: LocalizedStringKey, _ value: String, tint: Color = .primary) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title)
                 .font(.caption)
@@ -492,7 +514,7 @@ struct OverviewView: View {
         }
     }
 
-    private func infoChip(_ title: String, _ value: String) -> some View {
+    private func infoChip(_ title: LocalizedStringKey, _ value: String) -> some View {
         HStack(spacing: 5) {
             Text(title)
                 .font(.caption)
@@ -518,13 +540,21 @@ struct OverviewView: View {
         .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
     }
 
-    private func stateLabel(_ state: Int) -> String {
+    private func stateLabel(_ state: Int, locale: Locale) -> String {
         switch state {
-        case 1: return "RUNNING"
-        case 2: return "IDLE"
-        case 3: return "ERROR"
-        case 4: return "UPDATE"
-        default: return "STATE \(state)"
+        case 1: return String(localized: LocalizedStringResource("RUNNING", locale: locale))
+        case 2: return String(localized: LocalizedStringResource("IDLE", locale: locale))
+        case 3: return String(localized: LocalizedStringResource("ERROR", locale: locale))
+        case 4: return String(localized: LocalizedStringResource("UPDATE", locale: locale))
+        default: return String(localized: LocalizedStringResource("STATE \(state)", locale: locale))
+        }
+    }
+
+    private func avdModeLabel(_ mode: EmulatorRunMode?, locale: Locale) -> String {
+        switch mode {
+        case .headless: return String(localized: LocalizedStringResource("headless", locale: locale))
+        case .windowed: return String(localized: LocalizedStringResource("windowed", locale: locale))
+        case .none: return String(localized: LocalizedStringResource("running", locale: locale))
         }
     }
 

@@ -36,10 +36,21 @@ final class LiveSettingsBox: @unchecked Sendable {
 final class RelayRouter: OnePushRelaySending, @unchecked Sendable {
     private let lock = NSLock()
     private var client: BridgeClient?
+    private var locale: Locale
+
+    init(locale: Locale = .current) {
+        self.locale = locale
+    }
 
     func update(_ client: BridgeClient?) {
         lock.lock()
         self.client = client
+        lock.unlock()
+    }
+
+    func updateLocale(_ locale: Locale) {
+        lock.lock()
+        self.locale = locale
         lock.unlock()
     }
 
@@ -49,9 +60,17 @@ final class RelayRouter: OnePushRelaySending, @unchecked Sendable {
         return client
     }
 
+    private func currentLocale() -> Locale {
+        lock.lock()
+        defer { lock.unlock() }
+        return locale
+    }
+
     func sendRelay(_ request: NotifyRequest) async throws -> NotifyResponse {
         guard let client = current() else {
-            throw BridgeClientError.offline("Bridge is offline")
+            throw BridgeClientError.offline(
+                String(localized: LocalizedStringResource("Bridge is offline", locale: currentLocale()))
+            )
         }
         return try await client.sendRelay(request)
     }
@@ -159,7 +178,9 @@ extension AppModel {
         do {
             _ = try await emulatorFleet.start(avd: avd, headless: headless)
         } catch {
-            fleetActionError = "Start \(avd) failed: \(Self.describe(error))"
+            fleetActionError = String(localized: LocalizedStringResource("Start \(avd) failed: \(Self.describe(error))",
+                locale: appLocale
+            ))
         }
         await refreshFleet()
     }
@@ -172,7 +193,9 @@ extension AppModel {
         do {
             try await emulatorFleet.stop(avd: avd)
         } catch {
-            fleetActionError = "Stop \(avd) failed: \(Self.describe(error))"
+            fleetActionError = String(localized: LocalizedStringResource("Stop \(avd) failed: \(Self.describe(error))",
+                locale: appLocale
+            ))
         }
         await refreshFleet()
     }
@@ -185,8 +208,13 @@ extension AppModel {
         do {
             try await emulatorFleet.switchMode(avd: avd, to: targetHeadless)
         } catch {
-            fleetActionError =
-                "Switch \(avd) to \(targetHeadless ? "headless" : "windowed") failed: \(Self.describe(error))"
+            fleetActionError = targetHeadless
+                ? String(localized: LocalizedStringResource("Switch \(avd) to headless failed: \(Self.describe(error))",
+                    locale: appLocale
+                ))
+                : String(localized: LocalizedStringResource("Switch \(avd) to windowed failed: \(Self.describe(error))",
+                    locale: appLocale
+                ))
         }
         await refreshFleet()
     }
@@ -211,7 +239,9 @@ extension AppModel {
         logRetentionLastReport = report
         logRetentionLastPreservedCount = max(0, plan.scannedEntries.count - report.deletedCount)
         if !report.failedPaths.isEmpty {
-            logRetentionError = "\(report.failedPaths.count) item(s) could not be deleted"
+            logRetentionError = String(localized: LocalizedStringResource("\(report.failedPaths.count) item(s) could not be deleted",
+                locale: appLocale
+            ))
         }
     }
 
@@ -274,7 +304,7 @@ extension AppModel {
         } else {
             status = await notificationPresenter.refreshAuthorizationStatus()
         }
-        notificationAuthorization = SystemNotificationPresenter.label(for: status)
+        notificationAuthorization = SystemNotificationPresenter.label(for: status, locale: appLocale)
     }
 
     /// Relay intents through the bridge using the instance's
@@ -313,15 +343,15 @@ extension AppModel {
     // MARK: P2-4 Instances
 
     func createInstance(name: String) async -> String? {
-        guard let client else { return "Bridge is offline" }
+        guard let client else { return String(localized: LocalizedStringResource("Bridge is offline", locale: appLocale)) }
         let trimmed = InstanceNameValidator.normalized(name)
-        if let error = InstanceNameValidator.validate(trimmed) { return error }
+        if let issue = InstanceNameValidator.issue(in: trimmed) { return localizedInstanceNameIssue(issue, locale: appLocale) }
         instancesBusy = true
         defer { instancesBusy = false }
         do {
             _ = try await client.createInstance(name: trimmed)
             await refreshInstances()
-            instancesActionMessage = "Created instance \(trimmed)"
+            instancesActionMessage = String(localized: LocalizedStringResource("Created instance \(trimmed)", locale: appLocale))
             return nil
         } catch {
             return Self.describe(error)
@@ -329,12 +359,12 @@ extension AppModel {
     }
 
     func renameInstance(_ name: String, to newName: String) async -> String? {
-        guard let client else { return "Bridge is offline" }
+        guard let client else { return String(localized: LocalizedStringResource("Bridge is offline", locale: appLocale)) }
         if InstanceNameValidator.isProtected(name) {
-            return "template is read-only"
+            return String(localized: LocalizedStringResource("template is read-only", locale: appLocale))
         }
         let trimmed = InstanceNameValidator.normalized(newName)
-        if let error = InstanceNameValidator.validate(trimmed) { return error }
+        if let issue = InstanceNameValidator.issue(in: trimmed) { return localizedInstanceNameIssue(issue, locale: appLocale) }
         instancesBusy = true
         defer { instancesBusy = false }
         do {
@@ -342,7 +372,7 @@ extension AppModel {
             if selectedInstance == name { selectedInstance = trimmed }
             await refreshInstances()
             await refreshScheduler()
-            instancesActionMessage = "Renamed \(name) to \(trimmed)"
+            instancesActionMessage = String(localized: LocalizedStringResource("Renamed \(name) to \(trimmed)", locale: appLocale))
             return nil
         } catch {
             return Self.describe(error)
@@ -350,9 +380,9 @@ extension AppModel {
     }
 
     func deleteInstance(_ name: String) async -> String? {
-        guard let client else { return "Bridge is offline" }
+        guard let client else { return String(localized: LocalizedStringResource("Bridge is offline", locale: appLocale)) }
         if InstanceNameValidator.isProtected(name) {
-            return "template is read-only"
+            return String(localized: LocalizedStringResource("template is read-only", locale: appLocale))
         }
         instancesBusy = true
         defer { instancesBusy = false }
@@ -363,7 +393,7 @@ extension AppModel {
             }
             await refreshInstances()
             await refreshScheduler()
-            instancesActionMessage = "Deleted instance \(name)"
+            instancesActionMessage = String(localized: LocalizedStringResource("Deleted instance \(name)", locale: appLocale))
             return nil
         } catch {
             return Self.describe(error)
@@ -372,25 +402,25 @@ extension AppModel {
 
     /// Fetch + save one instance's config as JSON via `NSSavePanel`.
     func exportInstance(_ name: String) async -> String {
-        guard let client else { return "Bridge is offline" }
+        guard let client else { return String(localized: LocalizedStringResource("Bridge is offline", locale: appLocale)) }
         do {
             let json = try await client.exportInstance(name: name)
             let panel = NSSavePanel()
-            panel.title = "Export instance \(name)"
+            panel.title = String(localized: LocalizedStringResource("Export instance \(name)", locale: appLocale))
             panel.nameFieldStringValue = "\(name).json"
             panel.canCreateDirectories = true
             panel.isExtensionHidden = false
             let response = panel.runModal()
             guard response == .OK, let url = panel.url else {
-                return "Export cancelled"
+                return String(localized: LocalizedStringResource("Export cancelled", locale: appLocale))
             }
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
             let data = try encoder.encode(JSONValue.object(json))
             try data.write(to: url, options: .atomic)
-            return "Exported \(name) to \(url.path)"
+            return String(localized: LocalizedStringResource("Exported \(name) to \(url.path)", locale: appLocale))
         } catch {
-            return "Export failed: \(Self.describe(error))"
+            return String(localized: LocalizedStringResource("Export failed: \(Self.describe(error))", locale: appLocale))
         }
     }
 
@@ -400,9 +430,9 @@ extension AppModel {
         overwrite: Bool,
         clearSerial: Bool
     ) async -> String? {
-        guard let client else { return "Bridge is offline" }
+        guard let client else { return String(localized: LocalizedStringResource("Bridge is offline", locale: appLocale)) }
         let trimmed = InstanceNameValidator.normalized(name)
-        if let error = InstanceNameValidator.validate(trimmed) { return error }
+        if let issue = InstanceNameValidator.issue(in: trimmed) { return localizedInstanceNameIssue(issue, locale: appLocale) }
         instancesBusy = true
         defer { instancesBusy = false }
         do {
@@ -414,11 +444,17 @@ extension AppModel {
             )
             await refreshInstances()
             var notes: [String] = []
-            if response.overwritten { notes.append("existing config overwritten") }
-            if clearSerial { notes.append("emulator serial cleared") }
+            if response.overwritten {
+                notes.append(String(localized: LocalizedStringResource("existing config overwritten", locale: appLocale)))
+            }
+            if clearSerial {
+                notes.append(String(localized: LocalizedStringResource("emulator serial cleared", locale: appLocale)))
+            }
             instancesActionMessage = notes.isEmpty
-                ? "Imported \(trimmed)"
-                : "Imported \(trimmed) (\(notes.joined(separator: ", ")))"
+                ? String(localized: LocalizedStringResource("Imported \(trimmed)", locale: appLocale))
+                : String(localized: LocalizedStringResource("Imported \(trimmed) (\(notes.joined(separator: ", ")))",
+                    locale: appLocale
+                ))
             return nil
         } catch {
             return Self.describe(error)
@@ -432,7 +468,9 @@ extension AppModel {
     }
 
     func refreshMCPConfig() {
-        let serverPath = bundledMCPServerPath ?? "<Resources/mcp/mcp_server.py missing from bundle>"
+        let serverPath = bundledMCPServerPath ?? String(localized: LocalizedStringResource("<Resources/mcp/mcp_server.py missing from bundle>",
+            locale: appLocale
+        ))
         mcpConfigText = MCPClientConfig.configurationJSON(
             serverPath: serverPath,
             runtimeJSONPath: paths.runtimeFile.path
@@ -455,7 +493,7 @@ extension AppModel {
     }
 
     func refreshLoginItemStatus() {
-        loginItemStatus = Self.describeLoginItemStatus(SMAppService.mainApp.status)
+        loginItemStatus = Self.describeLoginItemStatus(SMAppService.mainApp.status, locale: appLocale)
     }
 
     func setLaunchAtLogin(_ enabled: Bool) {
@@ -478,13 +516,16 @@ extension AppModel {
         refreshLoginItemStatus()
     }
 
-    static func describeLoginItemStatus(_ status: SMAppService.Status) -> String {
+    static func describeLoginItemStatus(_ status: SMAppService.Status, locale: Locale) -> String {
         switch status {
-        case .notRegistered: return "Not registered"
-        case .enabled: return "Enabled"
-        case .requiresApproval: return "Requires approval in System Settings → General → Login Items"
-        case .notFound: return "Not found"
-        @unknown default: return "Unknown"
+        case .notRegistered: return String(localized: LocalizedStringResource("Not registered", locale: locale))
+        case .enabled: return String(localized: LocalizedStringResource("Enabled", locale: locale))
+        case .requiresApproval:
+            return String(localized: LocalizedStringResource("Requires approval in System Settings → General → Login Items",
+                locale: locale
+            ))
+        case .notFound: return String(localized: LocalizedStringResource("Not found", locale: locale))
+        @unknown default: return String(localized: LocalizedStringResource("Unknown", locale: locale))
         }
     }
 
@@ -517,11 +558,13 @@ extension AppModel {
         let active = isBridgeRunning || phase.isBusy || instances.contains { $0.alive }
         if active {
             let alert = NSAlert()
-            alert.messageText = "Quit Alas?"
-            alert.informativeText = "The engine and bridge will be stopped cleanly before quitting."
+            alert.messageText = String(localized: LocalizedStringResource("Quit Alas?", locale: appLocale))
+            alert.informativeText = String(localized: LocalizedStringResource("The engine and bridge will be stopped cleanly before quitting.",
+                locale: appLocale
+            ))
             alert.alertStyle = .warning
-            alert.addButton(withTitle: "Quit")
-            alert.addButton(withTitle: "Cancel")
+            alert.addButton(withTitle: String(localized: LocalizedStringResource("Quit", locale: appLocale)))
+            alert.addButton(withTitle: String(localized: LocalizedStringResource("Cancel", locale: appLocale)))
             guard alert.runModal() == .alertFirstButtonReturn else { return }
         }
         NSApp.terminate(nil)

@@ -7,19 +7,21 @@ import AlasCore
 
 enum PipelineError: Error, LocalizedError {
     case missingResources(String)
-    case offline
-    case syncFailed(SyncResult)
+    case offline(Locale)
+    case syncFailed(SyncResult, Locale)
 
     var errorDescription: String? {
         switch self {
         case .missingResources(let message):
             return message
-        case .offline:
-            return "Bridge is offline"
-        case .syncFailed(let result):
-            let base = result.message.isEmpty ? "Upstream sync failed" : result.message
+        case .offline(let locale):
+            return String(localized: LocalizedStringResource("Bridge is offline", locale: locale))
+        case .syncFailed(let result, let locale):
+            let base = result.message.isEmpty
+                ? String(localized: LocalizedStringResource("Upstream sync failed", locale: locale))
+                : result.message
             if let patch = result.failedPatch, !base.contains(patch) {
-                return "\(base) (patch \(patch))"
+                return String(localized: LocalizedStringResource("\(base) (patch \(patch))", locale: locale))
             }
             return base
         }
@@ -53,14 +55,19 @@ enum EnginePhase: Equatable {
         return false
     }
 
+    @MainActor
     var message: String {
+        localizedMessage(locale: AppModel.shared.appLocale)
+    }
+
+    func localizedMessage(locale: Locale) -> String {
         switch self {
-        case .idle: return "Engine stopped"
+        case .idle: return String(localized: LocalizedStringResource("Engine stopped", locale: locale))
         case .preparing(let text), .syncingEnvironment(let text), .syncingUpstream(let text):
             return text
-        case .projectingRuntime: return "Building runtime projection"
-        case .startingBridge: return "Starting bridge"
-        case .ready: return "Engine ready"
+        case .projectingRuntime: return String(localized: LocalizedStringResource("Building runtime projection", locale: locale))
+        case .startingBridge: return String(localized: LocalizedStringResource("Starting bridge", locale: locale))
+        case .ready: return String(localized: LocalizedStringResource("Engine ready", locale: locale))
         case .failed(let text): return text
         }
     }
@@ -151,7 +158,7 @@ final class AppModel {
     var phase: EnginePhase = .idle
     var runtimeInfo: RuntimeInfo?
     var bridgeStatus = BridgeStatus(state: .stopped)
-    var connectionState: BridgeConnectionState = .offline(reason: "Engine not started")
+    var connectionState: BridgeConnectionState
     var health: HealthResponse?
     var instances: [InstanceSummary] = []
     var selectedInstance: String = "alas"
@@ -214,12 +221,12 @@ final class AppModel {
     var logRetentionLastPreservedCount: Int?
     var logRetentionBusy = false
     var logRetentionError: String?
-    var notificationAuthorization = "Unknown"
+    var notificationAuthorization: String
     var lastRelayDeliveries: [OnePushRelayDelivery] = []
     var instancesBusy = false
     var instancesError: String?
     var instancesActionMessage: String?
-    var loginItemStatus = "Unknown"
+    var loginItemStatus: String
     var loginItemError: String?
     var mcpConfigText = ""
     var mcpConfigCopied = false
@@ -240,13 +247,19 @@ final class AppModel {
         self.stateStore = store
 
         let loadResult = Self.loadInitialSettings(store: settingsStore, paths: paths)
+        let initialLocale = LanguageID.catalogLocale(
+            for: LanguageID.resolveID(
+                stored: loadResult.settings.language,
+                preferredLanguages: Locale.preferredLanguages
+            )
+        )
         self.settings = loadResult.settings
         self.syncState = store.load()
         self.lastSyncStateFileDate = Self.fileModificationDate(paths.syncStateFile)
 
         let box = LiveSettingsBox(loadResult.settings)
         self.settingsBox = box
-        let relay = RelayRouter()
+        let relay = RelayRouter(locale: initialLocale)
         self.relayRouter = relay
         self.emulatorFleet = EmulatorFleet(
             environment: .detect(),
@@ -268,12 +281,17 @@ final class AppModel {
             presenter: presenter,
             relayClient: relay
         )
+        self.connectionState = .offline(reason: String(localized: LocalizedStringResource("Engine not started", locale: initialLocale)))
+        self.notificationAuthorization = String(localized: LocalizedStringResource("Unknown", locale: initialLocale))
+        self.loginItemStatus = String(localized: LocalizedStringResource("Unknown", locale: initialLocale))
         self.mcpConfigText = MCPClientConfig.configurationJSON(
             serverPath: Bundle.main.url(
                 forResource: "mcp_server",
                 withExtension: "py",
                 subdirectory: "mcp"
-            )?.path ?? "<Resources/mcp/mcp_server.py missing from bundle>",
+            )?.path ?? String(localized: LocalizedStringResource("<Resources/mcp/mcp_server.py missing from bundle>",
+                locale: initialLocale
+            )),
             runtimeJSONPath: paths.runtimeFile.path
         )
         Self.loadManifestInfo(paths: paths, into: self)
@@ -290,7 +308,7 @@ final class AppModel {
 
     private static func loadManifestInfo(paths: AppPaths, into model: AppModel) {
         guard let patchesDir = paths.patchesResourcesDir else {
-            model.patchManifestError = "Bundled patches directory not available"
+            model.patchManifestError = String(localized: LocalizedStringResource("Bundled patches directory not available", locale: model.appLocale))
             return
         }
         do {
@@ -346,9 +364,9 @@ final class AppModel {
     var connectionBannerMessage: String? {
         switch phase {
         case .failed(let message):
-            return "Engine failed: \(message)"
+            return String(localized: LocalizedStringResource("Engine failed: \(message)", locale: appLocale))
         case .idle:
-            return "Engine is not running."
+            return String(localized: LocalizedStringResource("Engine is not running.", locale: appLocale))
         case .preparing, .syncingEnvironment, .syncingUpstream, .projectingRuntime, .startingBridge:
             return nil
         case .ready:
@@ -358,11 +376,13 @@ final class AppModel {
         case .connected:
             return nil
         case .connecting:
-            return "Connecting to live updates…"
+            return String(localized: LocalizedStringResource("Connecting to live updates…", locale: appLocale))
         case .reconnecting(let attempt, let delay):
-            return "Live updates disconnected — reconnecting (attempt \(attempt), retrying in \(String(format: "%.1f", delay))s)…"
+            return String(localized: LocalizedStringResource("Live updates disconnected — reconnecting (attempt \(attempt), retrying in \(String(format: "%.1f", delay))s)…",
+                locale: appLocale
+            ))
         case .offline(let reason):
-            return "Live updates offline: \(reason)"
+            return String(localized: LocalizedStringResource("Live updates offline: \(reason)", locale: appLocale))
         }
     }
 
@@ -375,11 +395,15 @@ final class AppModel {
     }
 
     var menuBarStatusTitle: String {
-        if phase.isBusy { return phase.message }
-        if case .failed = phase { return "Engine failed" }
-        if isMainLoopRunning { return "Scheduler running" }
-        if isBridgeRunning { return bridgeReachable ? "Engine online" : "Bridge starting" }
-        return "Engine stopped"
+        if phase.isBusy { return phase.localizedMessage(locale: appLocale) }
+        if case .failed = phase { return String(localized: LocalizedStringResource("Engine failed", locale: appLocale)) }
+        if isMainLoopRunning { return String(localized: LocalizedStringResource("Scheduler running", locale: appLocale)) }
+        if isBridgeRunning {
+            return bridgeReachable
+                ? String(localized: LocalizedStringResource("Engine online", locale: appLocale))
+                : String(localized: LocalizedStringResource("Bridge starting", locale: appLocale))
+        }
+        return String(localized: LocalizedStringResource("Engine stopped", locale: appLocale))
     }
 
     var ocrBackendLabel: String {
@@ -395,7 +419,12 @@ final class AppModel {
     }
 
     var effectiveLanguage: String {
-        settings.language ?? "zh-CN"
+        LanguageID.resolveID(stored: settings.language, preferredLanguages: Locale.preferredLanguages)
+    }
+
+    /// Locale used for String Catalog lookups in the native shell.
+    var appLocale: Locale {
+        LanguageID.catalogLocale(for: effectiveLanguage)
     }
 
     var settingsDataKey: String {
@@ -448,14 +477,11 @@ final class AppModel {
         isBootstrapped = true
 
         bannerError = nil
-        if settings.language == nil {
-            settings.language = "zh-CN"
-        }
         if !FileManager.default.fileExists(atPath: paths.settingsFile.path) {
             do {
                 try settingsStore.save(settings)
             } catch {
-                bannerError = "Could not save settings: \(Self.describe(error))"
+                bannerError = String(localized: LocalizedStringResource("Could not save settings: \(Self.describe(error))", locale: appLocale))
             }
         }
         if paths.profile == .dev,
@@ -490,7 +516,7 @@ final class AppModel {
     func restartEngine() async {
         guard !phase.isBusy else { return }
         if phase.isReady || isBridgeRunning {
-            await restartBridgeOnly(reason: "Restarting engine")
+            await restartBridgeOnly(reason: String(localized: LocalizedStringResource("Restarting engine", locale: appLocale)))
         } else {
             await startEngine()
         }
@@ -521,7 +547,7 @@ final class AppModel {
         client = nil
 
         if isBridgeRunning || runtimeInfo != nil {
-            phase = .preparing("Stopping previous engine")
+            phase = .preparing(String(localized: LocalizedStringResource("Stopping previous engine", locale: appLocale)))
             refreshActivity()
             await supervisor.shutdown()
             runtimeInfo = nil
@@ -529,21 +555,21 @@ final class AppModel {
         }
 
         do {
-            phase = .preparing("Preparing data directories")
+            phase = .preparing(String(localized: LocalizedStringResource("Preparing data directories", locale: appLocale)))
             refreshActivity()
             try paths.ensureDirectories()
             if !FileManager.default.fileExists(atPath: paths.settingsFile.path) {
                 try settingsStore.save(settings)
             }
 
-            phase = .syncingEnvironment("Ensuring Python environment (uv)")
+            phase = .syncingEnvironment(String(localized: LocalizedStringResource("Ensuring Python environment (uv)", locale: appLocale)))
             refreshActivity()
             _ = try await uvManager.ensureEnvironment(settings: settings, stateStore: stateStore)
             syncState = stateStore.load()
 
             if settings.autoUpdateUpstream || !Self.hasUsableUpstream(paths: paths) {
                 let patchesDir = try patchesDirectory()
-                phase = .syncingUpstream("Syncing upstream and applying patches")
+                phase = .syncingUpstream(String(localized: LocalizedStringResource("Syncing upstream and applying patches", locale: appLocale)))
                 refreshActivity()
                 let engine = makeSyncEngine(patchesDir: patchesDir)
                 isSyncing = true
@@ -561,7 +587,7 @@ final class AppModel {
                 lastSyncFinishedAt = Date()
                 refreshLocalUpdateInfo()
                 if !result.succeeded {
-                    throw PipelineError.syncFailed(result)
+                    throw PipelineError.syncFailed(result, appLocale)
                 }
             } else {
                 refreshLocalUpdateInfo()
@@ -613,7 +639,9 @@ final class AppModel {
         guard let dir = paths.patchesResourcesDir,
               FileManager.default.fileExists(atPath: dir.appendingPathComponent("manifest.json").path) else {
             throw PipelineError.missingResources(
-                "Bundled patches directory not found at \(paths.patchesResourcesDir?.path ?? "<missing>")"
+                String(localized: LocalizedStringResource("Bundled patches directory not found at \(paths.patchesResourcesDir?.path ?? "—")",
+                    locale: appLocale
+                ))
             )
         }
         return dir
@@ -650,7 +678,7 @@ final class AppModel {
         }
         runtimeInfo = nil
         bridgeStatus = BridgeStatus(state: .stopped)
-        connectionState = .offline(reason: "Engine stopped")
+        connectionState = .offline(reason: String(localized: LocalizedStringResource("Engine stopped", locale: appLocale)))
         napGuard.stop()
         stopPhase2Services()
     }
@@ -667,13 +695,14 @@ final class AppModel {
             try settingsStore.save(updated)
             lastActionError = nil
         } catch {
-            lastActionError = "Failed to save settings: \(Self.describe(error))"
+            lastActionError = String(localized: LocalizedStringResource("Failed to save settings: \(Self.describe(error))", locale: appLocale))
         }
         if let started = startedFingerprint, started != SettingsFingerprint(updated) {
             settingsRequireRestart = true
         }
         activationPolicy.setHideDockInBackground(updated.hideDockInBackground)
         if updated.language != previous.language {
+            relayRouter.updateLocale(appLocale)
             Task { await refreshI18n(force: true) }
         }
         settingsBox.set(updated)
@@ -920,7 +949,7 @@ final class AppModel {
 
     func startScheduler() async {
         guard let client else {
-            lastActionError = "Bridge is offline"
+            lastActionError = String(localized: LocalizedStringResource("Bridge is offline", locale: appLocale))
             return
         }
         guard !schedulerActionBusy else { return }
@@ -939,12 +968,12 @@ final class AppModel {
 
     func stopScheduler() async {
         guard let client else {
-            lastActionError = "Bridge is offline"
+            lastActionError = String(localized: LocalizedStringResource("Bridge is offline", locale: appLocale))
             return
         }
         guard !schedulerActionBusy else { return }
         guard isMainLoopRunning else {
-            lastActionError = "Scheduler is not running on `\(selectedInstance)`"
+            lastActionError = String(localized: LocalizedStringResource("Scheduler is not running on `\(selectedInstance)`", locale: appLocale))
             return
         }
         schedulerActionBusy = true
@@ -961,7 +990,7 @@ final class AppModel {
 
     func startTool(function: String) async {
         guard let client else {
-            toolActionError = "Bridge is offline"
+            toolActionError = String(localized: LocalizedStringResource("Bridge is offline", locale: appLocale))
             return
         }
         guard toolActionInFlight == nil else { return }
@@ -981,13 +1010,15 @@ final class AppModel {
     /// never blindly, so the main scheduler loop cannot be killed by accident.
     func stopTool(function: String) async {
         guard let client else {
-            toolActionError = "Bridge is offline"
+            toolActionError = String(localized: LocalizedStringResource("Bridge is offline", locale: appLocale))
             return
         }
         guard toolActionInFlight == nil else { return }
         let running = currentInstance?.runningFunc
         guard let running, running == function, currentInstance?.alive == true else {
-            toolActionError = "Refusing to stop `\(function)`: it is not the running function (running_func = \(running ?? "nil"))."
+            toolActionError = String(localized: LocalizedStringResource("Refusing to stop `\(function)`: it is not the running function (running_func = \(running ?? "—")).",
+                locale: appLocale
+            ))
             await refreshAfterAction()
             return
         }
@@ -1013,8 +1044,8 @@ final class AppModel {
 
     func loadSchemaAndConfig(force: Bool = true) async {
         guard let client else {
-            schemaError = "Bridge is offline"
-            configError = "Bridge is offline"
+            schemaError = String(localized: LocalizedStringResource("Bridge is offline", locale: appLocale))
+            configError = String(localized: LocalizedStringResource("Bridge is offline", locale: appLocale))
             return
         }
         if schemaIsLoading { return }
@@ -1033,7 +1064,7 @@ final class AppModel {
 
     func loadConfig() async {
         guard let client else {
-            configError = "Bridge is offline"
+            configError = String(localized: LocalizedStringResource("Bridge is offline", locale: appLocale))
             return
         }
         if configIsLoading { return }
@@ -1049,7 +1080,7 @@ final class AppModel {
     }
 
     func patchConfig(_ values: [String: JSONValue]) async throws -> ConfigPatchResponse {
-        guard let client else { throw PipelineError.offline }
+        guard let client else { throw PipelineError.offline(appLocale) }
         let response = try await client.patchConfig(instance: selectedInstance, values: values)
         if response.invalid.isEmpty {
             if let refreshed = try? await client.getConfig(instance: selectedInstance) {
@@ -1082,13 +1113,16 @@ final class AppModel {
 
     func runManualUpdate() async {
         guard !isSyncing, !phase.isBusy else {
-            lastActionError = "Wait for the engine to finish its current operation."
+            lastActionError = String(localized: LocalizedStringResource("Wait for the engine to finish its current operation.", locale: appLocale))
             return
         }
         isSyncing = true
         lastActionError = nil
         lastSyncResult = nil
-        syncProgress = SyncProgress(phase: .idle, message: "Starting update")
+        syncProgress = SyncProgress(
+            phase: .idle,
+            message: String(localized: LocalizedStringResource("Starting update", locale: appLocale))
+        )
         defer {
             isSyncing = false
             refreshActivity()
@@ -1109,7 +1143,7 @@ final class AppModel {
             lastSyncFinishedAt = Date()
             refreshLocalUpdateInfo()
             if result.succeeded, phase.isReady || isBridgeRunning {
-                await restartBridgeOnly(reason: "Restarting engine after update")
+                await restartBridgeOnly(reason: String(localized: LocalizedStringResource("Restarting engine after update", locale: appLocale)))
             }
         } catch {
             lastActionError = Self.describe(error)
@@ -1120,7 +1154,9 @@ final class AppModel {
 
     func revealErrorDir(_ errorDir: String) {
         guard let directory = LogPathResolver.resolveDirectory(errorDir: errorDir, logsRoot: paths.logsRoot) else {
-            lastActionError = "Log directory not found under \(paths.logsRoot.path): \(errorDir)"
+            lastActionError = String(localized: LocalizedStringResource("Log directory not found under \(paths.logsRoot.path): \(errorDir)",
+                locale: appLocale
+            ))
             return
         }
         let files = LogPathResolver.contents(of: directory)

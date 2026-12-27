@@ -113,6 +113,7 @@ struct SelectOption: Identifiable {
 
 struct DynamicSettingsView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.locale) private var locale
     @State private var selectedMenuKey: String?
     @State private var selectedTask: String?
     @State private var edits: [String: JSONValue] = [:]
@@ -186,7 +187,7 @@ struct DynamicSettingsView: View {
                 bannerRow(
                     icon: "lock.fill",
                     tint: .orange,
-                    message: "This instance is read-only (X-Alas-Read-Only). Config edits are disabled."
+                    message: String(localized: LocalizedStringResource("This instance is read-only (X-Alas-Read-Only). Config edits are disabled.", locale: locale))
                 )
             }
             if let saveMessage {
@@ -202,7 +203,7 @@ struct DynamicSettingsView: View {
                 bannerRow(
                     icon: "exclamationmark.triangle.fill",
                     tint: .yellow,
-                    message: "Config refresh failed: \(configError). Showing schema defaults where values are missing."
+                    message: String(localized: LocalizedStringResource("Config refresh failed: \(configError). Showing schema defaults where values are missing.", locale: locale))
                 )
             }
             if model.configIsLoading || model.schemaIsLoading {
@@ -249,7 +250,7 @@ struct DynamicSettingsView: View {
             }
             Spacer(minLength: 8)
             if !edits.isEmpty {
-                Text("\(edits.count) unsaved change\(edits.count == 1 ? "" : "s")")
+                Text(edits.count == 1 ? "\(edits.count) unsaved change" : "\(edits.count) unsaved changes")
                     .font(.callout.weight(.medium))
                     .foregroundStyle(.orange)
             }
@@ -284,11 +285,11 @@ struct DynamicSettingsView: View {
     }
 
     private var saveDisabledReason: String {
-        if isReadOnly { return "Instance is read-only" }
-        if isSaving { return "Saving…" }
-        if !parseErrors.isEmpty { return "Fix invalid numeric values first" }
-        if edits.isEmpty { return "No changes to save" }
-        return "PATCH changed fields to /api/v1/instances/\(model.selectedInstance)/config"
+        if isReadOnly { return String(localized: LocalizedStringResource("Instance is read-only", locale: locale)) }
+        if isSaving { return String(localized: LocalizedStringResource("Saving…", locale: locale)) }
+        if !parseErrors.isEmpty { return String(localized: LocalizedStringResource("Fix invalid numeric values first", locale: locale)) }
+        if edits.isEmpty { return String(localized: LocalizedStringResource("No changes to save", locale: locale)) }
+        return String(localized: LocalizedStringResource("PATCH changed fields to /api/v1/instances/\(model.selectedInstance)/config", locale: locale))
     }
 
     private func taskListColumn(_ schemaModel: SchemaModel) -> some View {
@@ -492,7 +493,7 @@ struct DynamicSettingsView: View {
         case "input", "datetime":
             inputControl(item, editable: editable)
         default:
-            Text(currentValue(for: item).displayText.isEmpty ? "—" : currentValue(for: item).displayText)
+            Text(currentValue(for: item).displayText.isEmpty ? "—" : currentValue(for: item).displayText(locale: locale))
                 .font(.callout.monospaced())
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
@@ -569,7 +570,7 @@ struct DynamicSettingsView: View {
                 }
             }
             HStack(spacing: 10) {
-                Text("running_func: \(running ?? "nil")")
+                Text(verbatim: "running_func: \(running ?? "nil")")
                     .font(.callout.monospaced())
                     .foregroundStyle(.secondary)
                 Spacer()
@@ -581,7 +582,7 @@ struct DynamicSettingsView: View {
                 .buttonStyle(.glassProminent)
                 .disabled(alive || !model.bridgeReachable || busy)
                 .help(alive
-                      ? "Another function is already running (running_func = \(running ?? "nil")). Stop it first."
+                      ? "Another function is already running (running_func = \(running ?? "—")). Stop it first."
                       : "Start tool task \(task)")
 
                 Button {
@@ -640,7 +641,7 @@ struct DynamicSettingsView: View {
         if let parse = parseErrors[item.key] { return parse }
         if let response = validation {
             if let message = response.errors[item.key] { return message }
-            if response.invalid.contains(item.key) { return "Invalid value" }
+            if response.invalid.contains(item.key) { return String(localized: LocalizedStringResource("Invalid value", locale: locale)) }
         }
         return nil
     }
@@ -676,7 +677,7 @@ struct DynamicSettingsView: View {
             if kind == .integer { return String(Int(number.rounded())) }
             return String(number)
         case .bool(let flag): return flag ? "true" : "false"
-        default: return value.displayText
+        default: return value.displayText(locale: locale)
         }
     }
 
@@ -715,13 +716,13 @@ struct DynamicSettingsView: View {
                     edits.removeValue(forKey: item.key)
                     parseErrors.removeValue(forKey: item.key)
                 } else {
-                    parseErrors[item.key] = "Expected an integer"
+                    parseErrors[item.key] = String(localized: LocalizedStringResource("Expected an integer", locale: locale))
                 }
             } else if let parsed = Int(trimmed) {
                 edits[item.key] = .int(parsed)
                 parseErrors.removeValue(forKey: item.key)
             } else {
-                parseErrors[item.key] = "Expected an integer (got \"\(newValue)\")"
+                parseErrors[item.key] = String(localized: LocalizedStringResource("Expected an integer (got \"\(newValue)\")", locale: locale))
             }
         case .float:
             let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -730,13 +731,13 @@ struct DynamicSettingsView: View {
                     edits.removeValue(forKey: item.key)
                     parseErrors.removeValue(forKey: item.key)
                 } else {
-                    parseErrors[item.key] = "Expected a number"
+                    parseErrors[item.key] = String(localized: LocalizedStringResource("Expected a number", locale: locale))
                 }
             } else if let parsed = Double(trimmed) {
                 edits[item.key] = .double(parsed)
                 parseErrors.removeValue(forKey: item.key)
             } else {
-                parseErrors[item.key] = "Expected a number (got \"\(newValue)\")"
+                parseErrors[item.key] = String(localized: LocalizedStringResource("Expected a number (got \"\(newValue)\")", locale: locale))
             }
         }
     }
@@ -788,14 +789,14 @@ struct DynamicSettingsView: View {
         let current = currentValue(for: item)
         let currentKey = optionKey(current)
         if !seen.contains(currentKey) {
-            let label = current.isNull ? "(none)" : optionLabel(item, current)
+            let label = current.isNull ? String(localized: LocalizedStringResource("(none)", locale: locale)) : optionLabel(item, current)
             result.append(SelectOption(key: currentKey, value: current, label: label))
         }
         return result
     }
 
     private func optionLabel(_ item: SchemaFieldSpec, _ value: JSONValue) -> String {
-        if value.isNull { return "(none)" }
+        if value.isNull { return String(localized: LocalizedStringResource("(none)", locale: locale)) }
         let candidates: [String]
         switch value {
         case .string(let text): candidates = [text]
@@ -809,8 +810,10 @@ struct DynamicSettingsView: View {
                 return label
             }
         }
-        if case .bool(let flag) = value { return flag ? "True" : "False" }
-        return value.displayText
+        if case .bool(let flag) = value {
+            return flag ? String(localized: LocalizedStringResource("True", locale: locale)) : String(localized: LocalizedStringResource("False", locale: locale))
+        }
+        return value.displayText(locale: locale)
     }
 
     // MARK: Save
@@ -818,7 +821,7 @@ struct DynamicSettingsView: View {
     private func save() async {
         guard !isSaving else { return }
         if !parseErrors.isEmpty {
-            saveError = "Fix invalid numeric values before saving."
+            saveError = String(localized: LocalizedStringResource("Fix invalid numeric values before saving.", locale: locale))
             return
         }
         guard !edits.isEmpty else { return }
@@ -835,7 +838,9 @@ struct DynamicSettingsView: View {
                 edits.removeAll()
                 textDrafts.removeAll()
                 parseErrors.removeAll()
-                saveMessage = "Saved \(response.valid.count) field\(response.valid.count == 1 ? "" : "s")."
+                saveMessage = response.valid.count == 1
+                    ? String(localized: LocalizedStringResource("Saved \(response.valid.count) field.", locale: locale))
+                    : String(localized: LocalizedStringResource("Saved \(response.valid.count) fields.", locale: locale))
             } else {
                 for key in response.valid {
                     edits.removeValue(forKey: key)
@@ -885,20 +890,20 @@ struct DynamicSettingsView: View {
     private func validationBanner(_ response: ConfigPatchResponse) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             if !response.valid.isEmpty {
-                Label("Accepted \(response.valid.count) field\(response.valid.count == 1 ? "" : "s").", systemImage: "checkmark.circle.fill")
+                Label(response.valid.count == 1 ? "Accepted \(response.valid.count) field." : "Accepted \(response.valid.count) fields.", systemImage: "checkmark.circle.fill")
                     .font(.callout)
                     .foregroundStyle(.green)
             }
             if !response.invalid.isEmpty || !response.errors.isEmpty {
                 Label(
-                    "Rejected \(response.invalid.count) field\(response.invalid.count == 1 ? "" : "s")",
+                    response.invalid.count == 1 ? "Rejected \(response.invalid.count) field" : "Rejected \(response.invalid.count) fields",
                     systemImage: "xmark.octagon.fill"
                 )
                 .font(.callout)
                 .foregroundStyle(.red)
                 let keys = Array(Set(response.invalid).union(response.errors.keys)).sorted()
                 ForEach(keys, id: \.self) { key in
-                    Text("\(key): \(response.errors[key] ?? "invalid value")")
+                    Text(verbatim: "\(key): \(response.errors[key] ?? String(localized: LocalizedStringResource("invalid value", locale: locale)))")
                         .font(.caption.monospaced())
                         .foregroundStyle(.red)
                         .textSelection(.enabled)
@@ -974,7 +979,7 @@ struct DynamicSettingsView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private func errorState(title: String, message: String) -> some View {
+    private func errorState(title: LocalizedStringKey, message: String) -> some View {
         VStack(spacing: 12) {
             Image(systemName: "exclamationmark.triangle.fill")
                 .font(.system(size: 40))

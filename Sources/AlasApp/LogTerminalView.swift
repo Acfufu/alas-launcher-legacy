@@ -55,9 +55,9 @@ struct LogTerminalView: View {
         HStack(spacing: 10) {
             Picker("Level", selection: $filter) {
                 Text("ALL").tag(LogLevelFilter.all)
-                Text("INFO").tag(LogLevelFilter.info)
-                Text("WARNING").tag(LogLevelFilter.warning)
-                Text("ERROR").tag(LogLevelFilter.error)
+                Text(verbatim: "INFO").tag(LogLevelFilter.info)
+                Text(verbatim: "WARNING").tag(LogLevelFilter.warning)
+                Text(verbatim: "ERROR").tag(LogLevelFilter.error)
             }
             .pickerStyle(.segmented)
             .labelsHidden()
@@ -137,7 +137,7 @@ struct LogTerminalView: View {
                 .focused($searchFocused)
                 .frame(minWidth: 150, idealWidth: 210, maxWidth: 280)
             if !searchQuery.isEmpty {
-                Text(matchCount == 0 ? "0/0" : "\(min(activeMatchIndex + 1, matchCount))/\(matchCount)")
+                Text(verbatim: matchCount == 0 ? "0/0" : "\(min(activeMatchIndex + 1, matchCount))/\(matchCount)")
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(matchCount == 0 ? .red : .secondary)
                     .fixedSize()

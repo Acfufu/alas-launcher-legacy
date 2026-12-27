@@ -11,14 +11,14 @@ enum SidebarSection: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
 
-    var title: String {
+    func title(locale: Locale) -> String {
         switch self {
-        case .overview: return "Overview"
-        case .emulators: return "Emulators"
-        case .logs: return "Log Terminal"
-        case .taskSettings: return "Task Settings"
-        case .instances: return "Instances"
-        case .updates: return "Updates"
+        case .overview: return String(localized: LocalizedStringResource("Overview", locale: locale))
+        case .emulators: return String(localized: LocalizedStringResource("Emulators", locale: locale))
+        case .logs: return String(localized: LocalizedStringResource("Log Terminal", locale: locale))
+        case .taskSettings: return String(localized: LocalizedStringResource("Task Settings", locale: locale))
+        case .instances: return String(localized: LocalizedStringResource("Instances", locale: locale))
+        case .updates: return String(localized: LocalizedStringResource("Updates", locale: locale))
         }
     }
 
@@ -37,6 +37,7 @@ enum SidebarSection: String, CaseIterable, Identifiable {
 struct MainWindowView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.locale) private var locale
     @State private var windowCoordinator = WindowCoordinator()
 
     private var selectionBinding: Binding<SidebarSection?> {
@@ -53,7 +54,7 @@ struct MainWindowView: View {
             List(selection: selectionBinding) {
                 Section("Alas") {
                     ForEach(SidebarSection.allCases) { section in
-                        Label(section.title, systemImage: section.systemImage)
+                        Label(section.title(locale: locale), systemImage: section.systemImage)
                             .tag(section)
                     }
                 }

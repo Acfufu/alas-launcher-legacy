@@ -60,13 +60,13 @@ final class SystemNotificationPresenter: NSObject, NotificationPresenting, UNUse
         lock.unlock()
     }
 
-    static func label(for status: UNAuthorizationStatus) -> String {
+    static func label(for status: UNAuthorizationStatus, locale: Locale = .current) -> String {
         switch status {
-        case .notDetermined: return "Not requested"
-        case .denied: return "Denied"
-        case .authorized: return "Authorized"
-        case .provisional: return "Provisional"
-        @unknown default: return "Unknown"
+        case .notDetermined: return String(localized: LocalizedStringResource("Not requested", locale: locale))
+        case .denied: return String(localized: LocalizedStringResource("Denied", locale: locale))
+        case .authorized: return String(localized: LocalizedStringResource("Authorized", locale: locale))
+        case .provisional: return String(localized: LocalizedStringResource("Provisional", locale: locale))
+        @unknown default: return String(localized: LocalizedStringResource("Unknown", locale: locale))
         }
     }
 

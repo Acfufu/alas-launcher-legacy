@@ -3,6 +3,7 @@ import AlasCore
 
 struct EmulatorsView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.locale) private var locale
 
     private var snapshot: FleetSnapshot? { model.fleetSnapshot }
     private var tier: ControlTier { snapshot?.tier ?? ControlTier(model.settings.emulatorControlTier) }
@@ -63,7 +64,7 @@ struct EmulatorsView: View {
         }
     }
 
-    private func chip(_ text: String) -> some View {
+    private func chip(_ text: LocalizedStringKey) -> some View {
         Text(text)
             .font(.caption.weight(.medium))
             .padding(.horizontal, 8)
@@ -114,20 +115,26 @@ struct EmulatorsView: View {
 
     private var tierTitle: String {
         switch tier {
-        case .readonly: return "Read-only tier — monitoring only"
-        case .manual: return "Manual tier — start/stop permitted"
-        case .selfheal: return "Self-heal tier — manual control + automatic revival"
+        case .readonly: return String(localized: LocalizedStringResource("Read-only tier — monitoring only", locale: locale))
+        case .manual: return String(localized: LocalizedStringResource("Manual tier — start/stop permitted", locale: locale))
+        case .selfheal: return String(localized: LocalizedStringResource("Self-heal tier — manual control + automatic revival", locale: locale))
         }
     }
 
     private var tierDetail: String {
         switch tier {
         case .readonly:
-            return "Start, stop and mode switch are disabled. Change the tier in Settings → 模拟器."
+            return String(localized: LocalizedStringResource("Start, stop and mode switch are disabled. Change the tier in Settings → Emulators.",
+                locale: locale
+            ))
         case .manual:
-            return "Manual start/stop is allowed; the MaaEnd mutex blocks starts while MaaEnd is running."
+            return String(localized: LocalizedStringResource("Manual start/stop is allowed; the MaaEnd mutex blocks starts while MaaEnd is running.",
+                locale: locale
+            ))
         case .selfheal:
-            return "Crashed AVDs auto-revive after 300s minimum uptime; crash loops halt for manual start."
+            return String(localized: LocalizedStringResource("Crashed AVDs auto-revive after 300s minimum uptime; crash loops halt for manual start.",
+                locale: locale
+            ))
         }
     }
 
@@ -149,16 +156,33 @@ struct EmulatorsView: View {
         HStack(spacing: 10) {
             infoChip("AVDs", "\(snapshot.avds.count)")
             infoChip("Running", "\(snapshot.avds.filter(\.running).count)")
-            infoChip("Default", snapshot.defaultHeadless ? "headless" : "windowed")
-            infoChip("Quick switch", snapshot.quickSwitch ? "on" : "off")
-            infoChip("Self-heal", snapshot.tier == .selfheal ? (model.selfHealActive ? "active" : "idle") : "off")
+            infoChip(
+                "Default",
+                snapshot.defaultHeadless
+                    ? String(localized: LocalizedStringResource("headless", locale: locale))
+                    : String(localized: LocalizedStringResource("windowed", locale: locale))
+            )
+            infoChip(
+                "Quick switch",
+                snapshot.quickSwitch
+                    ? String(localized: LocalizedStringResource("on", locale: locale))
+                    : String(localized: LocalizedStringResource("off", locale: locale))
+            )
+            infoChip(
+                "Self-heal",
+                snapshot.tier == .selfheal
+                    ? (model.selfHealActive
+                        ? String(localized: LocalizedStringResource("active", locale: locale))
+                        : String(localized: LocalizedStringResource("idle", locale: locale)))
+                    : String(localized: LocalizedStringResource("off", locale: locale))
+            )
             Spacer()
         }
     }
 
-    private func infoChip(_ title: String, _ value: String) -> some View {
+    private func infoChip(_ title: LocalizedStringKey, _ value: String) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(title.uppercased())
+            Text(title).textCase(.uppercase)
                 .font(.caption2.weight(.semibold))
                 .foregroundStyle(.secondary)
             Text(value)
@@ -205,14 +229,19 @@ struct EmulatorsView: View {
             }
 
             HStack(alignment: .top, spacing: 16) {
-                statusField("Mode", avd.running ? (avd.mode?.rawValue ?? "unknown") : "—")
+                statusField(
+                    "Mode",
+                    avd.running
+                        ? avdModeText(avd.mode, locale: locale)
+                        : "—"
+                )
                 statusField("Port", avd.effectivePort.map(String.init) ?? "—")
                 statusField("PID", avd.pid.map(String.init) ?? "—")
                 statusField("Serial", avd.serial ?? "—", truncate: true)
             }
 
             if let blocked = avd.blockedReason {
-                Label(blockReasonText(blocked), systemImage: "lock.fill")
+                Label(blockReasonText(blocked, locale: locale), systemImage: "lock.fill")
                     .font(.caption)
                     .foregroundStyle(.orange)
                     .fixedSize(horizontal: false, vertical: true)
@@ -259,7 +288,7 @@ struct EmulatorsView: View {
                     }
                     .buttonStyle(.glass)
                     .disabled(!canSwitch(avd))
-                    .help(switchHelp(avd))
+                    .help(switchHelp(avd, locale: locale))
                 }
 
                 Spacer(minLength: 0)
@@ -274,9 +303,9 @@ struct EmulatorsView: View {
         .glassEffect(.regular, in: .rect(cornerRadius: 18))
     }
 
-    private func statusField(_ title: String, _ value: String, truncate: Bool = false) -> some View {
+    private func statusField(_ title: LocalizedStringKey, _ value: String, truncate: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(title.uppercased())
+            Text(title).textCase(.uppercase)
                 .font(.caption2.weight(.semibold))
                 .foregroundStyle(.secondary)
             Text(value)
@@ -287,14 +316,14 @@ struct EmulatorsView: View {
         }
     }
 
-    private func blockReasonText(_ code: String) -> String {
+    private func blockReasonText(_ code: String, locale: Locale) -> String {
         switch code {
         case StartBlockReason.readOnly:
-            return "Blocked: read-only tier (switch to Manual or Self-heal in Settings)"
+            return String(localized: LocalizedStringResource("Blocked: read-only tier (switch to Manual or Self-heal in Settings)", locale: locale))
         case StartBlockReason.maaendMutex:
-            return "Blocked: MaaEnd is running (maaend-mutex)"
+            return String(localized: LocalizedStringResource("Blocked: MaaEnd is running (maaend-mutex)", locale: locale))
         default:
-            return "Blocked: \(code)"
+            return String(localized: LocalizedStringResource("Blocked: \(code)", locale: locale))
         }
     }
 
@@ -321,11 +350,19 @@ struct EmulatorsView: View {
             && model.fleetActionInFlight == nil
     }
 
-    private func switchHelp(_ avd: AvdStatus) -> String {
+    private func switchHelp(_ avd: AvdStatus, locale: Locale) -> String {
         let quick = snapshot?.quickSwitch ?? model.settings.emulatorQuickSwitch
-        if !quick { return "Enable emulatorQuickSwitch in Settings → 模拟器" }
-        if avd.blockedReason != nil { return "Blocked by tier/MaaEnd mutex" }
-        return "Stop and relaunch \(avd.name) in the other mode"
+        if !quick { return String(localized: LocalizedStringResource("Enable emulatorQuickSwitch in Settings → Emulators", locale: locale)) }
+        if avd.blockedReason != nil { return String(localized: LocalizedStringResource("Blocked by tier/MaaEnd mutex", locale: locale)) }
+        return String(localized: LocalizedStringResource("Stop and relaunch \(avd.name) in the other mode", locale: locale))
+    }
+
+    private func avdModeText(_ mode: EmulatorRunMode?, locale: Locale) -> String {
+        switch mode {
+        case .headless: return String(localized: LocalizedStringResource("headless", locale: locale))
+        case .windowed: return String(localized: LocalizedStringResource("windowed", locale: locale))
+        case .none: return String(localized: LocalizedStringResource("unknown", locale: locale))
+        }
     }
 
     // MARK: Empty / loading / error

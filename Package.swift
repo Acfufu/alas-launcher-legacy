@@ -28,7 +28,8 @@ let package = Package(
         .executableTarget(
             name: "AlasApp",
             dependencies: ["AlasCore"],
-            path: "Sources/AlasApp"
+            path: "Sources/AlasApp",
+            exclude: ["Localizable.xcstrings"]
         ),
         .testTarget(
             name: "AlasCoreTests",

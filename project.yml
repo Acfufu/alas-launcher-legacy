@@ -7,6 +7,7 @@ options:
   createIntermediateGroups: true
   groupSortPosition: top
   xcodeVersion: "27.0"
+  developmentLanguage: en
 
 settings:
   base:
@@ -17,6 +18,7 @@ settings:
     ENABLE_HARDENED_RUNTIME: NO
     ENABLE_USER_SCRIPT_SANDBOXING: NO
     SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited)"
+    SWIFT_EMIT_LOC_STRINGS: YES
     GENERATE_INFOPLIST_FILE: NO
 
 packages:

@@ -24,7 +24,8 @@ public enum EmulatorControlTier: String, Codable, Sendable, CaseIterable {
 /// fields fall back to defaults instead of failing. Encoding always writes the
 /// complete field set.
 public struct AppSettings: Codable, Sendable, Equatable {
-    /// UI language tag (e.g. `zh-CN`, `en-US`). `nil` = follow upstream deploy language.
+    /// Shell language ID (`zh-CN`, `zh-TW`, `en-US`, `ja-JP`). `nil` = Follow System
+    /// (first supported system preferred language, else `zh-CN`).
     public var language: String?
     /// Start the bridge (and engine) when the app launches.
     public var autoStartEngine: Bool

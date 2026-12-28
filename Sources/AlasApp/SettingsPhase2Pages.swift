@@ -394,6 +394,59 @@ struct DiagnosticsSettingsPage: View {
                     .foregroundStyle(.secondary)
             }
 
+            Section("Shell logging") {
+                Picker("Log level", selection: Binding(
+                    get: { model.settings.shellLogLevel },
+                    set: { newValue in model.updateSettings { $0.shellLogLevel = newValue } }
+                )) {
+                    ForEach(ShellLogLevel.allCases, id: \.self) { level in
+                        Text(verbatim: level.displayName).tag(level)
+                    }
+                }
+                .pickerStyle(.segmented)
+                LabeledContent("Shell log file") {
+                    HStack(spacing: 8) {
+                        Text(model.paths.shellLogFile.path)
+                            .font(.caption.monospaced())
+                            .textSelection(.enabled)
+                            .multilineTextAlignment(.trailing)
+                        Button {
+                            model.revealShellLogFile()
+                        } label: {
+                            Label("Reveal in Finder", systemImage: "folder")
+                        }
+                        .buttonStyle(.glass)
+                        Button {
+                            model.copyShellLogPath()
+                        } label: {
+                            Label(model.shellLogPathCopied ? "Copied!" : "Copy path", systemImage: "doc.on.doc")
+                        }
+                        .buttonStyle(.glass)
+                    }
+                }
+                LabeledContent("Last failure") {
+                    if model.lastFailure != nil {
+                        Button {
+                            model.copyLastFailure()
+                        } label: {
+                            Label(model.lastFailureCopied ? "Copied!" : "Copy", systemImage: "doc.on.doc")
+                        }
+                        .buttonStyle(.glass)
+                    } else {
+                        Text("No failure recorded")
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                if let failure = model.lastFailure {
+                    Text(failure.summaryText)
+                        .font(.system(.caption, design: .monospaced))
+                        .textSelection(.enabled)
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
+                }
+            }
+
             Section("Diagnostics") {
                 LabeledContent("Profile", value: model.paths.profile.rawValue)
                 LabeledContent("Bundle", value: model.paths.bundleIdentifier)

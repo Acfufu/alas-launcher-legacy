@@ -85,9 +85,9 @@ scripts/                  build_install_mac.sh、migrate_from_legacy.sh、
 | `~/Library/Application Support/Alas/venv/` | `uv` 管理的 Python 环境 |
 | `~/Library/Application Support/Alas/config/` | `alas.json` 与多实例配置 |
 | `~/Library/Application Support/Alas/models/` | OCR 权重（64 MB ONNX + ANE） |
-| `~/Library/Application Support/Alas/state/` | `settings.json`、`runtime.json`、`sync_state.json`、`last_good_patch_bundle/` |
+| `~/Library/Application Support/Alas/state/` | `settings.json`、`runtime.json`、`sync_state.json`、`last_failure.json`、`last_good_patch_bundle/` |
 | `~/Library/Application Support/Alas/runtime/` | 桥接工作目录投影（config/logs/upstream 符号链接） |
-| `~/Library/Logs/Alas/` | 日期日志 `YYYY-MM-DD_<instance>.txt`、`error/<ts>/` 与 `bridge.log` |
+| `~/Library/Logs/Alas/` | 日期日志 `YYYY-MM-DD_<instance>.txt`、`error/<ts>/`、`bridge.log` 与 `shell.log`（壳日志，5 MB × 3 轮转） |
 
 ## 常见问题
 
@@ -168,6 +168,7 @@ CI（`.github/workflows/ci.yml`）在 push / PR 上运行 `bridge-and-patches`�
 - 菜单栏图标在关闭主窗口后保持运行；如需彻底退出请使用菜单栏菜单。
 - 模拟器控制默认档位为 `manual`；`selfheal` 档位会对崩溃的模拟器自动重启，并在 300 秒内连续崩溃时熔断等待手动启动。`MaaEnd.app` 运行时阻止启动模拟器。
 - 首次启动慢或界面等待：查看 `~/Library/Logs/Alas/bridge.log`，通常是 `uv sync` 或上游克隆耗时。
+- 壳自身排障：日志终端可在 `ALAS | 壳` 之间切换，壳日志写入 `~/Library/Logs/Alas/shell.log`（5 MB × 3 轮转）；在「设置 → MCP 与诊断」可调整日志级别（DEBUG/INFO/WARNING/ERROR）、定位壳日志文件并查看最近一次失败快照（`state/last_failure.json`，含 `bridge.log` 末尾 2 KB）。
 - 模拟器列表为空：确认 `~/.android/avd/*.ini` 存在（或设置 `ANDROID_AVD_HOME`）且 Android SDK 路径正确，然后点击模拟器页的重新扫描按钮。
 - 端口冲突：在「设置 → General」修改端口（下次引擎启动生效），或退出占用 `22267` 的其他实例。
 

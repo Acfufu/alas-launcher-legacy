@@ -63,6 +63,9 @@ public struct AppSettings: Codable, Sendable, Equatable {
     public var notifyEmulatorEvents: Bool
     /// Relay notifications through the instance's OnePush config.
     public var notifyOnepush: Bool
+    /// Minimum level captured by first-party shell logging (`shell.log` +
+    /// Unified Logging + the in-app "Shell" terminal source).
+    public var shellLogLevel: ShellLogLevel
 
     public init(
         language: String? = nil,
@@ -83,7 +86,8 @@ public struct AppSettings: Codable, Sendable, Equatable {
         notifySchedulerDeath: Bool = true,
         notifyTaskComplete: Bool = false,
         notifyEmulatorEvents: Bool = true,
-        notifyOnepush: Bool = false
+        notifyOnepush: Bool = false,
+        shellLogLevel: ShellLogLevel = .info
     ) {
         self.language = language
         self.autoStartEngine = autoStartEngine
@@ -104,6 +108,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
         self.notifyTaskComplete = notifyTaskComplete
         self.notifyEmulatorEvents = notifyEmulatorEvents
         self.notifyOnepush = notifyOnepush
+        self.shellLogLevel = shellLogLevel
     }
 
     /// Profile-aware defaults.
@@ -134,6 +139,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
         case notifyTaskComplete
         case notifyEmulatorEvents
         case notifyOnepush
+        case shellLogLevel
     }
 
     public init(from decoder: Decoder) throws {
@@ -174,6 +180,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
         self.notifyTaskComplete = (try? container.decodeIfPresent(Bool.self, forKey: .notifyTaskComplete)) ?? defaults.notifyTaskComplete
         self.notifyEmulatorEvents = (try? container.decodeIfPresent(Bool.self, forKey: .notifyEmulatorEvents)) ?? defaults.notifyEmulatorEvents
         self.notifyOnepush = (try? container.decodeIfPresent(Bool.self, forKey: .notifyOnepush)) ?? defaults.notifyOnepush
+        self.shellLogLevel = (try? container.decodeIfPresent(ShellLogLevel.self, forKey: .shellLogLevel)) ?? defaults.shellLogLevel
     }
 }
 

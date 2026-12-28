@@ -1,17 +1,51 @@
 import SwiftUI
 import AlasCore
 
+private struct LogSourceState {
+    var filter: LogLevelFilter = .all
+    var searchQuery = ""
+    var paused = false
+    var stickToBottom = true
+    var activeMatchIndex = 0
+    var matchCount = 0
+    var stats = LogTerminalStats()
+    var clearToken = 0
+}
+
 struct LogTerminalView: View {
     @Environment(AppModel.self) private var model
-    @State private var filter: LogLevelFilter = .all
-    @State private var searchQuery = ""
-    @State private var paused = false
-    @State private var stickToBottom = true
-    @State private var activeMatchIndex = 0
-    @State private var matchCount = 0
-    @State private var stats = LogTerminalStats()
-    @State private var clearToken = 0
+    @State private var alasState = LogSourceState()
+    @State private var shellState = LogSourceState()
     @FocusState private var searchFocused: Bool
+
+    private var currentState: LogSourceState {
+        model.terminalLogSource == .alas ? alasState : shellState
+    }
+
+    private var currentStore: LogStore {
+        model.terminalLogSource == .alas ? model.logStore : model.shellLogStore
+    }
+
+    private func stateBinding<T>(_ keyPath: WritableKeyPath<LogSourceState, T>) -> Binding<T> {
+        Binding(
+            get: { currentState[keyPath: keyPath] },
+            set: { newValue in
+                if model.terminalLogSource == .alas {
+                    alasState[keyPath: keyPath] = newValue
+                } else {
+                    shellState[keyPath: keyPath] = newValue
+                }
+            }
+        )
+    }
+
+    private func setActiveMatchIndex(_ value: Int) {
+        if model.terminalLogSource == .alas {
+            alasState.activeMatchIndex = value
+        } else {
+            shellState.activeMatchIndex = value
+        }
+    }
 
     var body: some View {
         @Bindable var model = model
@@ -19,15 +53,15 @@ struct LogTerminalView: View {
             toolbar
             Divider()
             LogTextView(
-                store: model.logStore,
-                filter: filter,
-                paused: paused,
-                stickToBottom: stickToBottom,
-                searchQuery: searchQuery,
-                activeMatchIndex: activeMatchIndex,
-                clearToken: clearToken,
-                matchCount: $matchCount,
-                stats: $stats,
+                store: currentStore,
+                filter: currentState.filter,
+                paused: currentState.paused,
+                stickToBottom: currentState.stickToBottom,
+                searchQuery: currentState.searchQuery,
+                activeMatchIndex: currentState.activeMatchIndex,
+                clearToken: currentState.clearToken,
+                matchCount: stateBinding(\.matchCount),
+                stats: stateBinding(\.stats),
                 onRevealErrorDir: { errorDir in
                     model.revealErrorDir(errorDir)
                 }
@@ -40,24 +74,39 @@ struct LogTerminalView: View {
             ErrorScreenshotSheet(preview: preview)
         }
         .background(Color(nsColor: .textBackgroundColor))
-        .onChange(of: searchQuery) { _, _ in
-            activeMatchIndex = 0
+        .onChange(of: currentState.searchQuery) { _, _ in
+            setActiveMatchIndex(0)
         }
-        .onChange(of: matchCount) { _, newValue in
-            if activeMatchIndex >= newValue {
-                activeMatchIndex = 0
+        .onChange(of: currentState.matchCount) { _, newValue in
+            if currentState.activeMatchIndex >= newValue {
+                setActiveMatchIndex(0)
             }
         }
         .onChange(of: model.logClearRequestToken) { _, _ in
-            clearToken += 1
+            if model.terminalLogSource == .alas {
+                alasState.clearToken += 1
+            } else {
+                shellState.clearToken += 1
+            }
         }
     }
 
     // MARK: Toolbar
 
     private var toolbar: some View {
-        HStack(spacing: 10) {
-            Picker("Level", selection: $filter) {
+        @Bindable var model = model
+        return HStack(spacing: 10) {
+            Picker(selection: $model.terminalLogSource) {
+                Text(verbatim: "ALAS").tag(TerminalLogSource.alas)
+                Text("Shell").tag(TerminalLogSource.shell)
+            } label: {
+                Text(verbatim: "ALAS | Shell")
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(width: 140)
+
+            Picker("Level", selection: stateBinding(\.filter)) {
                 Text("ALL").tag(LogLevelFilter.all)
                 Text(verbatim: "INFO").tag(LogLevelFilter.info)
                 Text(verbatim: "WARNING").tag(LogLevelFilter.warning)
@@ -76,8 +125,7 @@ struct LogTerminalView: View {
             followButton
 
             Button {
-                model.logStore.clear()
-                clearToken += 1
+                model.clearCurrentLogView()
             } label: {
                 Image(systemName: "trash")
             }
@@ -91,9 +139,9 @@ struct LogTerminalView: View {
 
     @ViewBuilder
     private var pauseButton: some View {
-        if paused {
+        if currentState.paused {
             Button {
-                paused.toggle()
+                stateBinding(\.paused).wrappedValue.toggle()
             } label: {
                 Label("Resume", systemImage: "play.fill")
             }
@@ -102,7 +150,7 @@ struct LogTerminalView: View {
             .help("Resume live log output")
         } else {
             Button {
-                paused.toggle()
+                stateBinding(\.paused).wrappedValue.toggle()
             } label: {
                 Label("Pause", systemImage: "pause.fill")
             }
@@ -113,9 +161,9 @@ struct LogTerminalView: View {
 
     @ViewBuilder
     private var followButton: some View {
-        if stickToBottom {
+        if currentState.stickToBottom {
             Button {
-                stickToBottom.toggle()
+                stateBinding(\.stickToBottom).wrappedValue.toggle()
             } label: {
                 Label("Follow", systemImage: "arrow.down.to.line.compact")
             }
@@ -123,7 +171,7 @@ struct LogTerminalView: View {
             .help("Auto-scroll to the newest line (on)")
         } else {
             Button {
-                stickToBottom.toggle()
+                stateBinding(\.stickToBottom).wrappedValue.toggle()
             } label: {
                 Label("Follow", systemImage: "arrow.down.to.line")
             }
@@ -136,37 +184,41 @@ struct LogTerminalView: View {
         HStack(spacing: 6) {
             Image(systemName: "magnifyingglass")
                 .foregroundStyle(.secondary)
-            TextField("Search logs (⌘F)", text: $searchQuery)
+            TextField("Search logs (⌘F)", text: stateBinding(\.searchQuery))
                 .textFieldStyle(.plain)
                 .focused($searchFocused)
                 .frame(minWidth: 150, idealWidth: 210, maxWidth: 280)
-            if !searchQuery.isEmpty {
-                Text(verbatim: matchCount == 0 ? "0/0" : "\(min(activeMatchIndex + 1, matchCount))/\(matchCount)")
+            if !currentState.searchQuery.isEmpty {
+                Text(verbatim: currentState.matchCount == 0
+                    ? "0/0"
+                    : "\(min(currentState.activeMatchIndex + 1, currentState.matchCount))/\(currentState.matchCount)")
                     .font(.caption.monospacedDigit())
-                    .foregroundStyle(matchCount == 0 ? .red : .secondary)
+                    .foregroundStyle(currentState.matchCount == 0 ? .red : .secondary)
                     .fixedSize()
                 Button {
-                    guard matchCount > 0 else { return }
-                    activeMatchIndex = (activeMatchIndex - 1 + matchCount) % matchCount
+                    guard currentState.matchCount > 0 else { return }
+                    let next = (currentState.activeMatchIndex - 1 + currentState.matchCount) % currentState.matchCount
+                    setActiveMatchIndex(next)
                 } label: {
                     Image(systemName: "chevron.up")
                 }
                 .buttonStyle(.borderless)
-                .disabled(matchCount == 0)
+                .disabled(currentState.matchCount == 0)
                 .help("Previous match")
 
                 Button {
-                    guard matchCount > 0 else { return }
-                    activeMatchIndex = (activeMatchIndex + 1) % matchCount
+                    guard currentState.matchCount > 0 else { return }
+                    let next = (currentState.activeMatchIndex + 1) % currentState.matchCount
+                    setActiveMatchIndex(next)
                 } label: {
                     Image(systemName: "chevron.down")
                 }
                 .buttonStyle(.borderless)
-                .disabled(matchCount == 0)
+                .disabled(currentState.matchCount == 0)
                 .help("Next match")
 
                 Button {
-                    searchQuery = ""
+                    stateBinding(\.searchQuery).wrappedValue = ""
                 } label: {
                     Image(systemName: "xmark.circle.fill")
                         .foregroundStyle(.secondary)
@@ -193,14 +245,14 @@ struct LogTerminalView: View {
 
     private var statusBar: some View {
         HStack(spacing: 12) {
-            Text("\(stats.displayed) shown · \(stats.ring) buffered · cap 10,000")
+            Text("\(currentState.stats.displayed) shown · \(currentState.stats.ring) buffered · cap 10,000")
                 .monospacedDigit()
-            if stats.dropped > 0 {
-                Text("· \(stats.dropped) evicted")
+            if currentState.stats.dropped > 0 {
+                Text("· \(currentState.stats.dropped) evicted")
                     .monospacedDigit()
                     .foregroundStyle(.orange)
             }
-            if paused {
+            if currentState.paused {
                 Label("Paused — view frozen, ring keeps buffering", systemImage: "pause.circle.fill")
                     .foregroundStyle(.orange)
             }

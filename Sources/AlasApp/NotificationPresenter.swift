@@ -94,6 +94,10 @@ final class SystemNotificationPresenter: NSObject, NotificationPresenting, UNUse
             try await center.add(request)
         } catch {
             // Presentation is best-effort; detector state is already persisted.
+            ShellLog.shared.warning(.notify, "notification presentation failed", fields: [
+                "event": intent.event.rawValue,
+                "error": "\(error)",
+            ])
         }
     }
 

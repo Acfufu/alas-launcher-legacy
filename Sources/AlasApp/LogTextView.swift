@@ -109,6 +109,7 @@ struct LogTextView: NSViewRepresentable {
 
     func updateNSView(_ nsView: NSScrollView, context: Context) {
         let coordinator = context.coordinator
+        coordinator.prepareForStoreSwitch(to: store)
         coordinator.matchCountBinding = $matchCount
         coordinator.statsBinding = $stats
         coordinator.config = TerminalConfig(
@@ -129,7 +130,7 @@ struct LogTextView: NSViewRepresentable {
 
     @MainActor
     final class Coordinator: NSObject {
-        let store: LogStore
+        private(set) var store: LogStore
         var config = TerminalConfig()
         var matchCountBinding: Binding<Int>?
         var statsBinding: Binding<LogTerminalStats>?
@@ -158,6 +159,14 @@ struct LogTextView: NSViewRepresentable {
         }
 
         // MARK: Lifecycle
+
+        func prepareForStoreSwitch(to newStore: LogStore) {
+            guard newStore !== store else { return }
+            store = newStore
+            _ = newStore.drainPending()
+            didInitialRebuild = false
+            matches = []
+        }
 
         func attach(textView: AlasTextView) {
             self.textView = textView

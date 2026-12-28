@@ -54,24 +54,43 @@ public struct BridgeClient: Sendable {
     public let baseURL: URL
     public let token: String
     private let sessionBox: SessionBox
+    private let shellLog: ShellLog
 
-    public init(baseURL: URL, token: String, session: URLSession? = nil) {
+    public init(baseURL: URL, token: String, session: URLSession? = nil, shellLog: ShellLog = .shared) {
         let trimmed = baseURL.absoluteString.hasSuffix("/")
             ? String(baseURL.absoluteString.dropLast())
             : baseURL.absoluteString
         self.baseURL = URL(string: trimmed) ?? baseURL
         self.token = token
         self.sessionBox = SessionBox(session ?? Self.makeSession())
+        self.shellLog = shellLog
     }
 
-    public init(port: Int, token: String, host: String = AppPaths.host, session: URLSession? = nil) {
+    public init(
+        port: Int,
+        token: String,
+        host: String = AppPaths.host,
+        session: URLSession? = nil,
+        shellLog: ShellLog = .shared
+    ) {
         let url = URL(string: "http://\(host):\(port)")!
-        self.init(baseURL: url, token: token, session: session)
+        self.init(baseURL: url, token: token, session: session, shellLog: shellLog)
     }
 
     /// Create a client from `state/runtime.json`.
-    public init(runtimeInfo: RuntimeInfo, host: String = AppPaths.host, session: URLSession? = nil) {
-        self.init(port: runtimeInfo.port, token: runtimeInfo.token, host: host, session: session)
+    public init(
+        runtimeInfo: RuntimeInfo,
+        host: String = AppPaths.host,
+        session: URLSession? = nil,
+        shellLog: ShellLog = .shared
+    ) {
+        self.init(
+            port: runtimeInfo.port,
+            token: runtimeInfo.token,
+            host: host,
+            session: session,
+            shellLog: shellLog
+        )
     }
 
     public static func makeSession() -> URLSession {
@@ -90,7 +109,7 @@ public struct BridgeClient: Sendable {
     public func health() async throws -> HealthResponse {
         let request = try makeRequest(method: "GET", path: "/health")
         let (data, _) = try await execute(request)
-        return try decode(HealthResponse.self, from: data)
+        return try decodeLogged(HealthResponse.self, from: data, request: request)
     }
 
     // MARK: Instances
@@ -98,14 +117,14 @@ public struct BridgeClient: Sendable {
     public func listInstances() async throws -> [InstanceSummary] {
         let request = try makeRequest(method: "GET", path: "/instances")
         let (data, _) = try await execute(request)
-        return try decode(InstanceListResponse.self, from: data).instances
+        return try decodeLogged(InstanceListResponse.self, from: data, request: request).instances
     }
 
     public func createInstance(name: String, origin: String? = nil) async throws -> CreateInstanceResponse {
         let body = try encode(CreateInstanceRequest(name: name, origin: origin))
         let request = try makeRequest(method: "POST", path: "/instances", body: body)
         let (data, _) = try await execute(request)
-        return try decode(CreateInstanceResponse.self, from: data)
+        return try decodeLogged(CreateInstanceResponse.self, from: data, request: request)
     }
 
     public func renameInstance(name: String, to newName: String) async throws -> RenameInstanceResponse {
@@ -116,7 +135,7 @@ public struct BridgeClient: Sendable {
             body: body
         )
         let (data, _) = try await execute(request)
-        return try decode(RenameInstanceResponse.self, from: data)
+        return try decodeLogged(RenameInstanceResponse.self, from: data, request: request)
     }
 
     public func deleteInstance(name: String) async throws -> DeleteInstanceResponse {
@@ -125,7 +144,7 @@ public struct BridgeClient: Sendable {
             path: "/instances/\(Self.encodePathComponent(name))"
         )
         let (data, _) = try await execute(request)
-        return try decode(DeleteInstanceResponse.self, from: data)
+        return try decodeLogged(DeleteInstanceResponse.self, from: data, request: request)
     }
 
     public func exportInstance(name: String) async throws -> [String: JSONValue] {
@@ -134,7 +153,7 @@ public struct BridgeClient: Sendable {
             path: "/instances/\(Self.encodePathComponent(name))/export"
         )
         let (data, _) = try await execute(request)
-        return try decode([String: JSONValue].self, from: data)
+        return try decodeLogged([String: JSONValue].self, from: data, request: request)
     }
 
     public func importInstance(
@@ -150,7 +169,7 @@ public struct BridgeClient: Sendable {
             body: body
         )
         let (data, _) = try await execute(request)
-        return try decode(ImportInstanceResponse.self, from: data)
+        return try decodeLogged(ImportInstanceResponse.self, from: data, request: request)
     }
 
     // MARK: Scheduler
@@ -161,7 +180,7 @@ public struct BridgeClient: Sendable {
             path: "/instances/\(Self.encodePathComponent(instance))/scheduler"
         )
         let (data, _) = try await execute(request)
-        return try decode(SchedulerSnapshot.self, from: data)
+        return try decodeLogged(SchedulerSnapshot.self, from: data, request: request)
     }
 
     public func startInstance(name: String, function: String? = nil) async throws -> StartResponse {
@@ -172,7 +191,7 @@ public struct BridgeClient: Sendable {
             body: body
         )
         let (data, _) = try await execute(request)
-        return try decode(StartResponse.self, from: data)
+        return try decodeLogged(StartResponse.self, from: data, request: request)
     }
 
     public func stopInstance(name: String, function: String? = nil) async throws -> StopResponse {
@@ -183,7 +202,7 @@ public struct BridgeClient: Sendable {
             body: body
         )
         let (data, _) = try await execute(request)
-        return try decode(StopResponse.self, from: data)
+        return try decodeLogged(StopResponse.self, from: data, request: request)
     }
 
     // MARK: Schema / i18n
@@ -198,13 +217,13 @@ public struct BridgeClient: Sendable {
             query: query
         )
         let (data, _) = try await execute(request)
-        return try decode(SchemaResponse.self, from: data)
+        return try decodeLogged(SchemaResponse.self, from: data, request: request)
     }
 
     public func i18n(lang: String) async throws -> [String: JSONValue] {
         let request = try makeRequest(method: "GET", path: "/i18n/\(Self.encodePathComponent(lang))")
         let (data, _) = try await execute(request)
-        return try decode([String: JSONValue].self, from: data)
+        return try decodeLogged([String: JSONValue].self, from: data, request: request)
     }
 
     // MARK: Config
@@ -215,7 +234,7 @@ public struct BridgeClient: Sendable {
             path: "/instances/\(Self.encodePathComponent(instance))/config"
         )
         let (data, http) = try await execute(request)
-        let config = try decode([String: JSONValue].self, from: data)
+        let config = try decodeLogged([String: JSONValue].self, from: data, request: request)
         let readOnly = (http.value(forHTTPHeaderField: "X-Alas-Read-Only") ?? "").lowercased() == "true"
         let mod = http.value(forHTTPHeaderField: "X-Alas-Mod")
         return InstanceConfigResponse(config: config, readOnly: readOnly, mod: mod)
@@ -229,7 +248,7 @@ public struct BridgeClient: Sendable {
             body: body
         )
         let (data, _) = try await execute(request)
-        return try decode(ConfigPatchResponse.self, from: data)
+        return try decodeLogged(ConfigPatchResponse.self, from: data, request: request)
     }
 
     // MARK: Notify
@@ -238,7 +257,7 @@ public struct BridgeClient: Sendable {
         let body = try encode(NotifyRequest(title: title, content: content, instance: instance))
         let request = try makeRequest(method: "POST", path: "/notify", body: body)
         let (data, _) = try await execute(request)
-        return try decode(NotifyResponse.self, from: data)
+        return try decodeLogged(NotifyResponse.self, from: data, request: request)
     }
 
     // MARK: SSE events
@@ -253,12 +272,14 @@ public struct BridgeClient: Sendable {
         let baseURL = self.baseURL
         let token = self.token
         let sessionBox = self.sessionBox
+        let shellLog = self.shellLog
         return AsyncStream { continuation in
             let task = Task {
                 await Self.runEventLoop(
                     baseURL: baseURL,
                     token: token,
                     sessionBox: sessionBox,
+                    shellLog: shellLog,
                     initialCursor: lastEventID,
                     policy: policy,
                     emit: { continuation.yield($0) }
@@ -273,23 +294,21 @@ public struct BridgeClient: Sendable {
         baseURL: URL,
         token: String,
         sessionBox: SessionBox,
+        shellLog: ShellLog,
         initialCursor: String?,
         policy: SSEReconnectPolicy,
         emit: @Sendable (BridgeStreamUpdate) -> Void
     ) async {
         var reconnect = SSEReconnectState(policy: policy, lastEventID: initialCursor)
-        var isFirstAttempt = true
+        var hasConnected = false
+        let portText = "\(baseURL.port ?? 0)"
 
         while !Task.isCancelled {
-            if isFirstAttempt {
-                emit(.connection(.connecting))
-                isFirstAttempt = false
-            } else {
-                emit(.connection(.connecting))
-            }
+            emit(.connection(.connecting))
 
             do {
                 guard let url = URL(string: baseURL.absoluteString + apiPrefix + "/events") else {
+                    shellLog.error(.sse, "bridge sse invalid events url", fields: ["port": portText])
                     emit(.connection(.offline(reason: "invalid events URL")))
                     return
                 }
@@ -307,6 +326,10 @@ public struct BridgeClient: Sendable {
                     throw BridgeClientError.invalidResponse
                 }
                 if http.statusCode == 401 {
+                    shellLog.warning(.sse, "bridge sse unauthorized", fields: [
+                        "port": portText,
+                        "status": "\(http.statusCode)",
+                    ])
                     emit(.connection(.offline(reason: "unauthorized (session token rejected)")))
                     return
                 }
@@ -314,8 +337,19 @@ public struct BridgeClient: Sendable {
                     throw BridgeClientError.http(status: http.statusCode, detail: nil)
                 }
 
+                let priorAttempts = reconnect.attempt
+                let recovered = hasConnected
                 emit(.connection(.connected))
                 reconnect.connectionSucceeded()
+                hasConnected = true
+                if recovered {
+                    shellLog.info(.sse, "bridge sse reconnected", fields: [
+                        "port": portText,
+                        "attempts": "\(priorAttempts)",
+                    ])
+                } else {
+                    shellLog.info(.sse, "bridge sse connected", fields: ["port": portText])
+                }
 
                 var parser = SSEParser()
                 var chunk = Data()
@@ -337,6 +371,7 @@ public struct BridgeClient: Sendable {
                 }
                 throw URLError(.networkConnectionLost)
             } catch is CancellationError {
+                shellLog.debug(.sse, "bridge sse loop cancelled", fields: ["port": portText])
                 return
             } catch {
                 if Task.isCancelled { return }
@@ -349,8 +384,27 @@ public struct BridgeClient: Sendable {
                 } else {
                     reason = "\(error)"
                 }
+                let failedAttempt = reconnect.attempt + 1
+                shellLog.warning(.sse, "bridge sse disconnected", fields: [
+                    "port": portText,
+                    "attempt": "\(failedAttempt)",
+                    "reason": reason,
+                ])
                 emit(.connection(.offline(reason: reason)))
-                guard let delay = reconnect.connectionFailed() else { return }
+                guard let delay = reconnect.connectionFailed() else {
+                    shellLog.error(.sse, "bridge sse reconnect exhausted", fields: [
+                        "port": portText,
+                        "attempts": "\(failedAttempt)",
+                        "reason": reason,
+                    ])
+                    return
+                }
+                let delayMs = Int((delay * 1000).rounded())
+                shellLog.info(.sse, "bridge sse reconnecting", fields: [
+                    "port": portText,
+                    "attempt": "\(reconnect.attempt)",
+                    "delay_ms": "\(delayMs)",
+                ])
                 emit(.connection(.reconnecting(attempt: reconnect.attempt, delay: delay)))
                 let nanos = UInt64(max(0, delay) * 1_000_000_000)
                 do {
@@ -392,18 +446,45 @@ public struct BridgeClient: Sendable {
     }
 
     private func execute(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        let target = Self.describe(request)
+        let startedAt = Date()
         do {
             let (data, response) = try await sessionBox.session.data(for: request)
+            let elapsed = Self.elapsedMs(since: startedAt)
             guard let http = response as? HTTPURLResponse else {
+                shellLog.error(.bridge, "bridge http invalid response", fields: [
+                    "method": target.method,
+                    "path": target.path,
+                    "duration_ms": "\(elapsed)",
+                ])
                 throw BridgeClientError.invalidResponse
             }
             guard (200..<300).contains(http.statusCode) else {
                 let detail = Self.errorDetail(from: data)
                 if http.statusCode == 401 {
+                    shellLog.warning(.bridge, "bridge http unauthorized", fields: [
+                        "method": target.method,
+                        "path": target.path,
+                        "status": "\(http.statusCode)",
+                        "duration_ms": "\(elapsed)",
+                    ])
                     throw BridgeClientError.unauthorized(detail: detail)
                 }
+                shellLog.error(.bridge, "bridge http failed", fields: [
+                    "method": target.method,
+                    "path": target.path,
+                    "status": "\(http.statusCode)",
+                    "duration_ms": "\(elapsed)",
+                    "detail": detail ?? "",
+                ])
                 throw BridgeClientError.http(status: http.statusCode, detail: detail)
             }
+            shellLog.debug(.bridge, "bridge http", fields: [
+                "method": target.method,
+                "path": target.path,
+                "status": "\(http.statusCode)",
+                "duration_ms": "\(elapsed)",
+            ])
             return (data, http)
         } catch let error as BridgeClientError {
             throw error
@@ -411,10 +492,24 @@ public struct BridgeClient: Sendable {
             throw CancellationError()
         } catch let error as URLError {
             if error.code == .cancelled { throw CancellationError() }
+            shellLog.warning(.bridge, "bridge http transport error", fields: [
+                "method": target.method,
+                "path": target.path,
+                "error": error.localizedDescription,
+            ])
             throw BridgeClientError.transport(error.localizedDescription)
         } catch {
+            shellLog.warning(.bridge, "bridge http transport error", fields: [
+                "method": target.method,
+                "path": target.path,
+                "error": "\(error)",
+            ])
             throw BridgeClientError.transport("\(error)")
         }
+    }
+
+    private static func elapsedMs(since start: Date) -> Int {
+        Int((Date().timeIntervalSince(start) * 1000).rounded())
     }
 
     private func encode<T: Encodable>(_ value: T) throws -> Data {
@@ -426,21 +521,43 @@ public struct BridgeClient: Sendable {
     }
 
     private func decode<T: Decodable>(_ type: T.Type, from data: Data) throws -> T {
+        let payload = data
         do {
-            return try JSONDecoder().decode(type, from: data)
+            return try JSONDecoder().decode(type, from: payload)
         } catch {
             throw BridgeClientError.decoding("\(error)")
         }
     }
 
-    static func errorDetail(from data: Data) -> String? {
-        if let decoded = try? JSONDecoder().decode(APIErrorResponse.self, from: data) {
+    private func decodeLogged<T: Decodable>(_ type: T.Type, from data: Data, request: URLRequest) throws -> T {
+        do {
+            let payload = data
+            return try self.decode(type, from: payload)
+        } catch {
+            let target = Self.describe(request)
+            shellLog.error(.bridge, "bridge decode failed", fields: [
+                "method": target.method,
+                "path": target.path,
+                "error": "\(error)",
+            ])
+            throw error
+        }
+    }
+
+    static func errorDetail(from payload: Data) -> String? {
+        if let decoded = try? JSONDecoder().decode(APIErrorResponse.self, from: payload) {
             if let detail = decoded.detail, !detail.isEmpty { return detail }
             if let errors = decoded.errors { return "\(errors)" }
         }
-        let raw = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        let raw = String(decoding: payload, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
         if raw.isEmpty { return nil }
         return String(raw.prefix(500))
+    }
+
+    private static func describe(_ request: URLRequest) -> (method: String, path: String) {
+        let method = request.httpMethod ?? "GET"
+        let path = request.url?.path ?? "<unknown>"
+        return (method, path)
     }
 
     static func encodePathComponent(_ value: String) -> String {

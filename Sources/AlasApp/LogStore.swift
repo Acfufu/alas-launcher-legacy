@@ -1,6 +1,13 @@
 import Foundation
 import AlasCore
 
+/// Which log stream the terminal is showing: ALAS bridge/backend logs or
+/// first-party shell logs.
+enum TerminalLogSource: String, CaseIterable, Hashable {
+    case alas
+    case shell
+}
+
 /// Main-actor buffer connecting SSE log ingestion to the AppKit terminal.
 ///
 /// Lines are appended into the bounded 10,000-line `LogRingBuffer`; the

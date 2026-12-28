@@ -103,10 +103,11 @@ final class AppSettingsTests: XCTestCase {
             "autoUpdateUpstream", "closeToTray", "hideDockInBackground", "emulatorControlTier",
             "emulatorDefaultHeadless", "emulatorQuickSwitch", "logRetentionDays", "logSizeLimitGB",
             "notifyEnabled", "notifySchedulerDeath", "notifyTaskComplete", "notifyEmulatorEvents",
-            "notifyOnepush",
+            "notifyOnepush", "shellLogLevel",
         ]
         XCTAssertEqual(Set(object.keys), expectedKeys)
         XCTAssertEqual(object["language"] as? String, "en-US")
+        XCTAssertEqual(object["shellLogLevel"] as? String, "info")
         XCTAssertEqual(object["port"] as? Int, 22367)
         XCTAssertEqual(object["ocrBackend"] as? String, "cpu")
         XCTAssertEqual(object["emulatorControlTier"] as? String, "manual")

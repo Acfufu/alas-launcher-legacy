@@ -377,6 +377,14 @@ extension AppModel {
         if !deliveries.isEmpty {
             lastRelayDeliveries = deliveries
         }
+        for delivery in deliveries {
+            if case .failed(let reason) = delivery.outcome {
+                ShellLog.shared.warning(.notify, "onepush relay failed", fields: [
+                    "instance": delivery.payload.instance ?? selectedInstance,
+                    "reason": reason
+                ])
+            }
+        }
     }
 
     func fetchOnePushConfigText() async -> String? {
@@ -585,7 +593,12 @@ extension AppModel {
     }
 
     func clearCurrentLogView() {
-        logStore.clear()
+        switch terminalLogSource {
+        case .alas:
+            logStore.clear()
+        case .shell:
+            shellLogStore.clear()
+        }
         logClearRequestToken &+= 1
     }
 

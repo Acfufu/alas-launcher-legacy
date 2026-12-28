@@ -173,12 +173,16 @@ public struct AppPaths: Sendable, Equatable {
     public var settingsFile: URL { stateDir.appendingPathComponent("settings.json") }
     public var syncStateFile: URL { stateDir.appendingPathComponent("sync_state.json") }
     public var runtimeFile: URL { stateDir.appendingPathComponent("runtime.json") }
+    /// Latest real shell/engine failure snapshot (overwritten per failure).
+    public var lastFailureFile: URL { stateDir.appendingPathComponent("last_failure.json") }
     /// Snapshot of the last known-good patch bundle used for rollback.
     public var lastGoodPatchBundleDir: URL { stateDir.appendingPathComponent("last_good_patch_bundle", isDirectory: true) }
 
     // MARK: Logs
 
     public var bridgeLogFile: URL { logsRoot.appendingPathComponent("bridge.log") }
+    /// First-party shell log (`ShellLog` file sink, 5 MB × 3 rotation).
+    public var shellLogFile: URL { logsRoot.appendingPathComponent("shell.log") }
 
     // MARK: Bundle resources
 

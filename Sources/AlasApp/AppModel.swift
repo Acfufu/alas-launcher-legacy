@@ -147,6 +147,10 @@ final class AppModel {
     @ObservationIgnored let supervisor: BridgeSupervisor
     @ObservationIgnored let stateStore: SyncStateStore
     @ObservationIgnored let logStore = LogStore()
+    @ObservationIgnored let shellLogStore = LogStore()
+    @ObservationIgnored let lastFailureStore: LastFailureStore
+    @ObservationIgnored private var shellLogSinkID: UUID?
+    @ObservationIgnored private var recordedOfflineFailure = false
     let activationPolicy = ActivationPolicyController()
     let napGuard = AppNapGuard()
 
@@ -237,6 +241,12 @@ final class AppModel {
     var mcpCopyResetToken: UUID?
     var selectedSection: SidebarSection = .overview
     var logClearRequestToken = 0
+    var terminalLogSource: TerminalLogSource = .alas
+    var lastFailure: LastFailureRecord?
+    var shellLogPathCopied = false
+    var lastFailureCopied = false
+    var shellLogPathCopyResetToken: UUID?
+    var lastFailureCopyResetToken: UUID?
 
     // MARK: Init
 
@@ -260,6 +270,14 @@ final class AppModel {
         self.settings = loadResult.settings
         self.syncState = store.load()
         self.lastSyncStateFileDate = Self.fileModificationDate(paths.syncStateFile)
+        let lastFailureStore = LastFailureStore(paths: paths)
+        self.lastFailureStore = lastFailureStore
+        self.lastFailure = lastFailureStore.load()
+        ShellLog.shared.configure(
+            fileURL: paths.shellLogFile,
+            level: loadResult.settings.shellLogLevel,
+            subsystem: paths.bundleIdentifier
+        )
 
         let box = LiveSettingsBox(loadResult.settings)
         self.settingsBox = box
@@ -480,13 +498,17 @@ final class AppModel {
         guard !isDuplicateInstance else { return }
         guard !isBootstrapped else { return }
         isBootstrapped = true
+        installShellLogSinkIfNeeded()
+        ShellLog.shared.info(.lifecycle, "shell started", fields: ["profile": paths.profile.rawValue])
 
         bannerError = nil
         if !FileManager.default.fileExists(atPath: paths.settingsFile.path) {
             do {
                 try settingsStore.save(settings)
             } catch {
-                bannerError = String(localized: LocalizedStringResource("Could not save settings: \(Self.describe(error))", locale: appLocale))
+                let message = Self.describe(error)
+                bannerError = String(localized: LocalizedStringResource("Could not save settings: \(message)", locale: appLocale))
+                recordFailure("settings save failed", category: .settings, phase: "settings", error: message)
             }
         }
         if paths.profile == .dev,
@@ -531,6 +553,8 @@ final class AppModel {
         sseTask?.cancel()
         sseTask = nil
         client = nil
+        recordedOfflineFailure = false
+        ShellLog.shared.info(.lifecycle, "bridge restart requested", fields: ["reason": reason])
         phase = .preparing(reason)
         connectionState = .offline(reason: reason)
         refreshActivity()
@@ -550,6 +574,9 @@ final class AppModel {
         sseTask?.cancel()
         sseTask = nil
         client = nil
+        recordedOfflineFailure = false
+        let pipelineStarted = Date()
+        ShellLog.shared.info(.lifecycle, "engine start requested")
 
         if isBridgeRunning || runtimeInfo != nil {
             phase = .preparing(String(localized: LocalizedStringResource("Stopping previous engine", locale: appLocale)))
@@ -566,11 +593,13 @@ final class AppModel {
             if !FileManager.default.fileExists(atPath: paths.settingsFile.path) {
                 try settingsStore.save(settings)
             }
+            ShellLog.shared.debug(.lifecycle, "data directories ready")
 
             phase = .syncingEnvironment(String(localized: LocalizedStringResource("Ensuring Python environment (uv)", locale: appLocale)))
             refreshActivity()
             _ = try await uvManager.ensureEnvironment(settings: settings, stateStore: stateStore)
             syncState = stateStore.load()
+            ShellLog.shared.info(.lifecycle, "python environment ready")
 
             if settings.autoUpdateUpstream || !Self.hasUsableUpstream(paths: paths) {
                 let patchesDir = try patchesDirectory()
@@ -591,6 +620,9 @@ final class AppModel {
                 lastSyncResult = result
                 lastSyncFinishedAt = Date()
                 refreshLocalUpdateInfo()
+                ShellLog.shared.info(.lifecycle, "upstream sync finished", fields: [
+                    "succeeded": result.succeeded ? "true" : "false"
+                ])
                 if !result.succeeded {
                     throw PipelineError.syncFailed(result, appLocale)
                 }
@@ -599,6 +631,9 @@ final class AppModel {
             }
 
             try await startBridgeAndConnect()
+            ShellLog.shared.info(.lifecycle, "engine pipeline ready", fields: [
+                "elapsed_ms": String(Self.elapsedMs(since: pipelineStarted))
+            ])
         } catch {
             handlePipelineFailure(error)
         }
@@ -622,6 +657,10 @@ final class AppModel {
         settingsRequireRestart = false
         phase = .ready
         refreshActivity()
+        ShellLog.shared.info(.lifecycle, "engine ready", fields: [
+            "pid": String(info.pid),
+            "port": String(info.port)
+        ])
 
         startSSE(newClient)
         await refreshAll()
@@ -629,6 +668,8 @@ final class AppModel {
 
     private func handlePipelineFailure(_ error: Error) {
         let message = Self.describe(error)
+        let failedPhase = Self.phaseName(phase)
+        recordFailure("engine pipeline failed", category: .lifecycle, phase: failedPhase, error: message)
         phase = .failed(message)
         connectionState = .offline(reason: message)
         Task { [weak self] in
@@ -671,6 +712,7 @@ final class AppModel {
 
     /// Stops the bridge (awaits shutdown), cancels streams and releases App Nap.
     func shutdown() async {
+        ShellLog.shared.info(.lifecycle, "shell shutdown requested")
         pipelineTask?.cancel()
         pipelineTask = nil
         sseTask?.cancel()
@@ -686,6 +728,7 @@ final class AppModel {
         connectionState = .offline(reason: String(localized: LocalizedStringResource("Engine stopped", locale: appLocale)))
         napGuard.stop()
         stopPhase2Services()
+        ShellLog.shared.info(.lifecycle, "shell shutdown complete")
     }
 
     // MARK: Settings
@@ -696,11 +739,19 @@ final class AppModel {
         mutate(&updated)
         guard updated != previous else { return }
         settings = updated
+        if updated.shellLogLevel != previous.shellLogLevel {
+            ShellLog.shared.setLevel(updated.shellLogLevel)
+            ShellLog.shared.info(.settings, "shell log level changed", fields: [
+                "level": updated.shellLogLevel.displayName
+            ])
+        }
         do {
             try settingsStore.save(updated)
             lastActionError = nil
         } catch {
-            lastActionError = String(localized: LocalizedStringResource("Failed to save settings: \(Self.describe(error))", locale: appLocale))
+            let message = Self.describe(error)
+            lastActionError = String(localized: LocalizedStringResource("Failed to save settings: \(message)", locale: appLocale))
+            recordFailure("settings save failed", category: .settings, phase: "settings", error: message)
         }
         if let started = startedFingerprint, started != SettingsFingerprint(updated) {
             settingsRequireRestart = true
@@ -725,11 +776,31 @@ final class AppModel {
                 guard let self else { break }
                 switch update {
                 case .connection(let state):
-                    self.connectionState = state
+                    self.applyConnectionState(state)
                 case .event(let event):
                     self.handleSSEEvent(event)
                 }
             }
+        }
+    }
+
+    private func applyConnectionState(_ state: BridgeConnectionState) {
+        connectionState = state
+        switch state {
+        case .connected:
+            recordedOfflineFailure = false
+        case .offline(let reason):
+            if phase.isReady, !recordedOfflineFailure {
+                recordedOfflineFailure = true
+                recordFailure(
+                    "bridge connection offline",
+                    category: .sse,
+                    phase: Self.phaseName(phase),
+                    error: reason
+                )
+            }
+        case .connecting, .reconnecting:
+            break
         }
     }
 
@@ -987,7 +1058,15 @@ final class AppModel {
             _ = try await client.startInstance(name: selectedInstance, function: "scheduler")
             await refreshAfterAction()
         } catch {
-            lastActionError = Self.describe(error)
+            let message = Self.describe(error)
+            lastActionError = message
+            recordFailure(
+                "scheduler start failed",
+                category: .lifecycle,
+                phase: "scheduler",
+                error: message,
+                fields: ["instance": selectedInstance]
+            )
             await refreshAfterAction()
         }
     }
@@ -1009,7 +1088,15 @@ final class AppModel {
             _ = try await client.stopInstance(name: selectedInstance, function: nil)
             await refreshAfterAction()
         } catch {
-            lastActionError = Self.describe(error)
+            let message = Self.describe(error)
+            lastActionError = message
+            recordFailure(
+                "scheduler stop failed",
+                category: .lifecycle,
+                phase: "scheduler",
+                error: message,
+                fields: ["instance": selectedInstance]
+            )
             await refreshAfterAction()
         }
     }
@@ -1027,7 +1114,15 @@ final class AppModel {
             _ = try await client.startInstance(name: selectedInstance, function: function)
             await refreshAfterAction()
         } catch {
-            toolActionError = Self.describe(error)
+            let message = Self.describe(error)
+            toolActionError = message
+            recordFailure(
+                "tool start failed",
+                category: .lifecycle,
+                phase: "tool",
+                error: message,
+                fields: ["instance": selectedInstance, "function": function]
+            )
             await refreshAfterAction()
         }
     }
@@ -1055,7 +1150,15 @@ final class AppModel {
             _ = try await client.stopInstance(name: selectedInstance, function: function)
             await refreshAfterAction()
         } catch {
-            toolActionError = Self.describe(error)
+            let message = Self.describe(error)
+            toolActionError = message
+            recordFailure(
+                "tool stop failed",
+                category: .lifecycle,
+                phase: "tool",
+                error: message,
+                fields: ["instance": selectedInstance, "function": function]
+            )
             await refreshAfterAction()
         }
     }
@@ -1172,7 +1275,9 @@ final class AppModel {
                 await restartBridgeOnly(reason: String(localized: LocalizedStringResource("Restarting engine after update", locale: appLocale)))
             }
         } catch {
-            lastActionError = Self.describe(error)
+            let message = Self.describe(error)
+            lastActionError = message
+            recordFailure("manual update failed", category: .lifecycle, phase: "manualUpdate", error: message)
         }
     }
 
@@ -1196,6 +1301,136 @@ final class AppModel {
             NSWorkspace.shared.activateFileViewerSelecting([file])
         } else {
             NSWorkspace.shared.open(directory)
+        }
+    }
+
+    // MARK: Shell logging / failure snapshot
+
+    private func installShellLogSinkIfNeeded() {
+        guard shellLogSinkID == nil else { return }
+        shellLogSinkID = ShellLog.shared.addSink { [weak self] record in
+            Task { @MainActor [weak self] in
+                self?.appendShellLogRecord(record)
+            }
+        }
+    }
+
+    private func appendShellLogRecord(_ record: ShellLogRecord) {
+        let line = LogLine(
+            seq: record.sequence,
+            instance: "shell",
+            timestamp: record.timestampText,
+            ansi: Self.shellTerminalANSI(record),
+            levelRaw: record.level.rawValue,
+            errorDir: nil
+        )
+        shellLogStore.append(line)
+    }
+
+    private static func shellTerminalANSI(_ record: ShellLogRecord) -> String {
+        let color: String
+        switch record.level {
+        case .debug: color = "\u{1B}[2m"
+        case .info: color = "\u{1B}[32m"
+        case .warning: color = "\u{1B}[33m"
+        case .error: color = "\u{1B}[1;31m"
+        }
+        let padded = record.level.displayName.padding(toLength: 7, withPad: " ", startingAt: 0)
+        let reset = "\u{1B}[0m"
+        let dim = "\u{1B}[2m"
+        return "\(dim)\(record.timeOnlyText)\(reset)  \(color)\(padded)\(reset)  \(dim)\(record.category.rawValue)\(reset)  \(record.message)"
+    }
+
+    private func recordFailure(
+        _ event: String,
+        category: ShellLogCategory,
+        phase: String,
+        error: String,
+        fields: [String: String] = [:]
+    ) {
+        var logFields = fields
+        logFields["phase"] = phase
+        logFields["error"] = error
+        ShellLog.shared.error(category, event, fields: logFields)
+        let record = LastFailureRecord(
+            timestamp: Date(),
+            phase: phase,
+            message: error,
+            bridgePid: runtimeInfo?.pid,
+            bridgePort: runtimeInfo?.port,
+            bridgeLogTail: Self.bridgeLogTail(paths: paths, maxBytes: 2048)
+        )
+        lastFailure = lastFailureStore.save(record)
+    }
+
+    private static func bridgeLogTail(paths: AppPaths, maxBytes: Int) -> String {
+        guard let handle = try? FileHandle(forReadingFrom: paths.bridgeLogFile) else { return "" }
+        defer { try? handle.close() }
+        guard let end = try? handle.seekToEnd(), end > 0 else { return "" }
+        let length = min(UInt64(maxBytes), end)
+        try? handle.seek(toOffset: end - length)
+        let data = (try? handle.read(upToCount: Int(length))) ?? Data()
+        var text = String(decoding: data, as: UTF8.self)
+        if length < end, let newline = text.firstIndex(of: "\n") {
+            text = String(text[text.index(after: newline)...])
+        }
+        return text
+    }
+
+    private static func phaseName(_ phase: EnginePhase) -> String {
+        switch phase {
+        case .idle: return "idle"
+        case .preparing: return "preparing"
+        case .syncingEnvironment: return "syncingEnvironment"
+        case .syncingUpstream: return "syncingUpstream"
+        case .projectingRuntime: return "projectingRuntime"
+        case .startingBridge: return "startingBridge"
+        case .ready: return "ready"
+        case .failed: return "failed"
+        }
+    }
+
+    private static func elapsedMs(since start: Date) -> Int {
+        Int((Date().timeIntervalSince(start) * 1000).rounded())
+    }
+
+    // MARK: Shell diagnostics actions
+
+    func revealShellLogFile() {
+        let file = paths.shellLogFile
+        if FileManager.default.fileExists(atPath: file.path) {
+            NSWorkspace.shared.activateFileViewerSelecting([file])
+        } else {
+            NSWorkspace.shared.open(paths.logsRoot)
+        }
+    }
+
+    func copyShellLogPath() {
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString(paths.shellLogFile.path, forType: .string)
+        shellLogPathCopied = true
+        let token = UUID()
+        shellLogPathCopyResetToken = token
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            guard let self, self.shellLogPathCopyResetToken == token else { return }
+            self.shellLogPathCopied = false
+        }
+    }
+
+    func copyLastFailure() {
+        guard let failure = lastFailure else { return }
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString(failure.summaryText, forType: .string)
+        lastFailureCopied = true
+        let token = UUID()
+        lastFailureCopyResetToken = token
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            guard let self, self.lastFailureCopyResetToken == token else { return }
+            self.lastFailureCopied = false
         }
     }
 

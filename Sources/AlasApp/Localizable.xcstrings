@@ -1805,6 +1805,28 @@
         }
       }
     },
+    "Copy": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "コピー"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "复制"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "複製"
+          }
+        }
+      }
+    },
     "Copy client config JSON": {
       "localizations": {
         "ja": {
@@ -1823,6 +1845,28 @@
           "stringUnit": {
             "state": "needs_review",
             "value": "複製用戶端設定 JSON"
+          }
+        }
+      }
+    },
+    "Copy path": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "パスをコピー"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "复制路径"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "複製路徑"
           }
         }
       }
@@ -4093,6 +4137,28 @@
         }
       }
     },
+    "Last failure": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "直近の失敗"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最近一次失败"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "最近一次失敗"
+          }
+        }
+      }
+    },
     "Last frame %@": {
       "localizations": {
         "ja": {
@@ -4507,6 +4573,28 @@
           "stringUnit": {
             "state": "needs_review",
             "value": "在 %@ 下找不到日誌目錄：%@"
+          }
+        }
+      }
+    },
+    "Log level": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ログレベル"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "日志级别"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "日誌等級"
           }
         }
       }
@@ -5277,6 +5365,28 @@
           "stringUnit": {
             "state": "needs_review",
             "value": "在 ~/.android/avd 下找不到任何模擬器 AVD。"
+          }
+        }
+      }
+    },
+    "No failure recorded": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "失敗の記録はありません"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂无失败记录"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "暫無失敗記錄"
           }
         }
       }
@@ -8247,6 +8357,72 @@
           "stringUnit": {
             "state": "needs_review",
             "value": "設定檔案"
+          }
+        }
+      }
+    },
+    "Shell": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "シェル"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "壳"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "殼"
+          }
+        }
+      }
+    },
+    "Shell log file": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "シェルログファイル"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "壳日志文件"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "殼日誌檔案"
+          }
+        }
+      }
+    },
+    "Shell logging": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "シェルログ"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "壳日志"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "殼日誌"
           }
         }
       }

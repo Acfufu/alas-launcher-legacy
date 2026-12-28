@@ -72,11 +72,14 @@ public actor BridgeSupervisor {
     public let cleaner: StaleProcessCleaner
     public let runtimeStore: RuntimeFileStore
     private let runner: any CommandRunning
+    private let shellLog: ShellLog
 
     private var child: ChildProcessHandle?
     private var currentInfo: RuntimeInfo?
     private var startedAt: Date?
     private var lastCleanup: StaleCleanupReport?
+    private var exitMonitorTask: Task<Void, Never>?
+    private var stoppingIntentionally = false
 
     public init(
         paths: AppPaths,
@@ -87,7 +90,8 @@ public actor BridgeSupervisor {
         readinessTimeout: TimeInterval = 20,
         readinessPollInterval: TimeInterval = 0.1,
         stopGracePeriod: TimeInterval = 3,
-        startTimeout: TimeInterval = 30
+        startTimeout: TimeInterval = 30,
+        shellLog: ShellLog = .shared
     ) {
         self.paths = paths
         self.gate = gate
@@ -98,6 +102,7 @@ public actor BridgeSupervisor {
         self.readinessPollInterval = readinessPollInterval
         self.stopGracePeriod = stopGracePeriod
         self.startTimeout = startTimeout
+        self.shellLog = shellLog
     }
 
     // MARK: Start
@@ -110,6 +115,8 @@ public actor BridgeSupervisor {
             throw SupervisorError.alreadyRunning
         }
         if child != nil {
+            exitMonitorTask?.cancel()
+            exitMonitorTask = nil
             child = nil
             currentInfo = nil
             startedAt = nil
@@ -125,8 +132,19 @@ public actor BridgeSupervisor {
             case .cancelled:
                 throw SupervisorError.cancelled
             case .deadlineExceeded:
+                shellLog.error(.bridge, "bridge start timeout", fields: [
+                    "timeout_s": Self.formatSeconds(startTimeout)
+                ])
                 throw SupervisorError.readinessTimeout(seconds: startTimeout, logTail: self.logTailSnapshot())
             }
+        } catch {
+            let supervisorError = error as? SupervisorError
+            if let supervisorError, case .cancelled = supervisorError {
+                shellLog.warning(.bridge, "bridge start cancelled")
+            } else {
+                shellLog.error(.bridge, "bridge start failed", fields: ["reason": Self.summary(of: error)])
+            }
+            throw error
         }
     }
 
@@ -136,6 +154,15 @@ public actor BridgeSupervisor {
             try paths.ensureDirectories()
         } catch {
             throw SupervisorError.stateIO("ensure directories: \(error)")
+        }
+        do {
+            try LogFileRotator.rotateIfNeeded(
+                fileURL: paths.bridgeLogFile,
+                maxBytes: ShellLog.maxFileBytes,
+                maxFiles: ShellLog.maxFileCount
+            )
+        } catch {
+            shellLog.warning(.bridge, "bridge log rotation failed", fields: ["error": "\(error)"])
         }
 
         guard let resourcesRoot = paths.resourcesRoot else {
@@ -157,6 +184,12 @@ public actor BridgeSupervisor {
         // Pre-start stale cleanup: ownership-verified processes only.
         let cleanupReport = await cleaner.clean(paths: paths, expectedPort: port)
         lastCleanup = cleanupReport
+        if !cleanupReport.killedPIDs.isEmpty || !cleanupReport.refused.isEmpty {
+            shellLog.info(.bridge, "bridge stale cleanup", fields: [
+                "killed": cleanupReport.killedPIDs.map { String($0) }.joined(separator: ","),
+                "refused": String(cleanupReport.refused.count)
+            ])
+        }
 
         let token = SecureToken.generateHex()
         let upstreamSHA = await resolveUpstreamSHA()
@@ -192,6 +225,11 @@ public actor BridgeSupervisor {
         }
         let handle = ChildProcessHandle(pid: pid)
         child = handle
+        shellLog.info(.bridge, "bridge spawned", fields: [
+            "pid": String(pid),
+            "port": String(port),
+            "upstream_sha": upstreamSHA ?? "none"
+        ])
 
         let info = RuntimeInfo(port: port, token: token, pid: pid)
         do {
@@ -204,7 +242,10 @@ public actor BridgeSupervisor {
 
         // Readiness poll: health endpoint must report status == "ok".
         let deadline = Date().addingTimeInterval(readinessTimeout)
+        let readyStarted = Date()
+        var attempt = 0
         while true {
+            attempt += 1
             if let exitCode = handle.terminationStatus {
                 runtimeStore.remove()
                 child = nil
@@ -217,8 +258,18 @@ public actor BridgeSupervisor {
                 throw SupervisorError.cancelled
             }
             if await probeHealth(port: port, token: token) {
+                shellLog.info(.bridge, "bridge ready", fields: [
+                    "pid": String(pid),
+                    "port": String(port),
+                    "elapsed_ms": String(Self.elapsedMs(since: readyStarted)),
+                    "attempts": String(attempt)
+                ])
                 break
             }
+            shellLog.debug(.bridge, "bridge readiness poll", fields: [
+                "attempt": String(attempt),
+                "port": String(port)
+            ])
             if Date() >= deadline {
                 await terminateChild(handle)
                 runtimeStore.remove()
@@ -231,6 +282,7 @@ public actor BridgeSupervisor {
 
         currentInfo = info
         startedAt = Date()
+        startExitMonitor(for: handle, port: port)
         return info
     }
 
@@ -262,7 +314,17 @@ public actor BridgeSupervisor {
 
     private func performStop() async {
         if let handle = child {
+            exitMonitorTask?.cancel()
+            exitMonitorTask = nil
+            stoppingIntentionally = true
+            shellLog.info(.bridge, "bridge stop requested", fields: ["pid": String(handle.pid)])
             await terminateChild(handle)
+            let exitCode = handle.terminationStatus.map { String($0) } ?? "unknown"
+            shellLog.info(.bridge, "bridge stopped", fields: [
+                "pid": String(handle.pid),
+                "exit_code": exitCode
+            ])
+            stoppingIntentionally = false
         }
         child = nil
         currentInfo = nil
@@ -278,9 +340,52 @@ public actor BridgeSupervisor {
             try? await Task.sleep(nanoseconds: 20_000_000)
         }
         if handle.terminationStatus == nil {
+            shellLog.warning(.bridge, "bridge did not exit after grace; sending SIGKILL", fields: [
+                "pid": String(handle.pid),
+                "grace_s": Self.formatSeconds(stopGracePeriod)
+            ])
             handle.signalGroup(SIGKILL)
             _ = await handle.waitForExit(timeout: 3.0)
         }
+    }
+
+    // MARK: Exit observation
+
+    private func startExitMonitor(for handle: ChildProcessHandle, port: Int) {
+        exitMonitorTask?.cancel()
+        exitMonitorTask = Task { [weak self, handle] in
+            while !Task.isCancelled {
+                if let exitCode = handle.terminationStatus {
+                    await self?.handleMonitoredExit(handle: handle, exitCode: exitCode, port: port)
+                    return
+                }
+                try? await Task.sleep(nanoseconds: 250_000_000)
+            }
+        }
+    }
+
+    private func handleMonitoredExit(handle: ChildProcessHandle, exitCode: Int32, port: Int) {
+        guard child === handle, !stoppingIntentionally else { return }
+        logUnexpectedExit(handle: handle, exitCode: exitCode, port: port)
+        exitMonitorTask = nil
+        child = nil
+        currentInfo = nil
+        startedAt = nil
+        runtimeStore.remove()
+    }
+
+    private func logUnexpectedExit(handle: ChildProcessHandle, exitCode: Int32, port: Int?) {
+        var fields: [String: String] = [
+            "pid": String(handle.pid),
+            "exit_code": String(exitCode)
+        ]
+        if let port {
+            fields["port"] = String(port)
+        }
+        if exitCode > 128 {
+            fields["signal"] = String(exitCode - 128)
+        }
+        shellLog.error(.bridge, "bridge exited unexpectedly", fields: fields)
     }
 
     // MARK: Status / diagnostics
@@ -289,14 +394,47 @@ public actor BridgeSupervisor {
         if let handle = child, handle.terminationStatus == nil, let info = currentInfo {
             return BridgeStatus(state: .running, pid: handle.pid, port: info.port, startedAt: startedAt)
         }
-        if child != nil {
+        if let handle = child {
             // Child exited on its own: clear tracking + stale runtime.json.
+            if !stoppingIntentionally, let exitCode = handle.terminationStatus {
+                logUnexpectedExit(handle: handle, exitCode: exitCode, port: currentInfo?.port)
+            }
+            exitMonitorTask?.cancel()
+            exitMonitorTask = nil
             child = nil
             currentInfo = nil
             startedAt = nil
             runtimeStore.remove()
         }
         return BridgeStatus(state: .stopped)
+    }
+
+    private static func summary(of error: Error) -> String {
+        guard let supervisorError = error as? SupervisorError else { return "\(error)" }
+        switch supervisorError {
+        case .alreadyRunning:
+            return "already running"
+        case .spawnFailed(let message):
+            return "spawn failed: \(message)"
+        case .readinessTimeout(let seconds, _):
+            return "readiness timeout after \(Int(seconds))s"
+        case .exitedEarly(let exitCode, _):
+            return "exited before ready (exit_code=\(exitCode))"
+        case .stateIO(let message):
+            return "state io: \(message)"
+        case .missingResource(let message):
+            return "missing resource: \(message)"
+        case .cancelled:
+            return "cancelled"
+        }
+    }
+
+    private static func formatSeconds(_ value: TimeInterval) -> String {
+        String(format: "%.1f", value)
+    }
+
+    private static func elapsedMs(since start: Date) -> Int {
+        max(0, Int(Date().timeIntervalSince(start) * 1000))
     }
 
     /// Runtime info (port, token, pid) when a bridge is running under this supervisor.

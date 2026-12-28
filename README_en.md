@@ -86,9 +86,9 @@ scripts/                  build_install_mac.sh, migrate_from_legacy.sh,
 | `~/Library/Application Support/Alas/venv/` | `uv`-managed Python environment |
 | `~/Library/Application Support/Alas/config/` | `alas.json` and multi-instance configs |
 | `~/Library/Application Support/Alas/models/` | OCR weights (64 MB ONNX + ANE) |
-| `~/Library/Application Support/Alas/state/` | `settings.json`, `runtime.json`, `sync_state.json`, `last_good_patch_bundle/` |
+| `~/Library/Application Support/Alas/state/` | `settings.json`, `runtime.json`, `sync_state.json`, `last_failure.json`, `last_good_patch_bundle/` |
 | `~/Library/Application Support/Alas/runtime/` | bridge working-directory projection (config/logs/upstream symlinks) |
-| `~/Library/Logs/Alas/` | `YYYY-MM-DD_<instance>.txt`, `error/<ts>/`, and `bridge.log` |
+| `~/Library/Logs/Alas/` | `YYYY-MM-DD_<instance>.txt`, `error/<ts>/`, `bridge.log`, and `shell.log` (shell logs, 5 MB × 3 rotation) |
 
 ## FAQ
 
@@ -169,6 +169,7 @@ This repository is moving from the legacy Tauri 2 (Rust) cross-platform shell to
 - The menu-bar icon stays active after the main window is closed; use the menu-bar menu to quit completely.
 - The emulator tier defaults to `manual`; `selfheal` auto-revives crashed emulators and halts for manual start if they crash repeatedly within 300 seconds. Starting emulators is blocked while `MaaEnd.app` is running.
 - Slow first launch or waiting UI: check `~/Library/Logs/Alas/bridge.log`; it is usually `uv sync` or the upstream clone.
+- Shell self-diagnostics: switch the log terminal between `ALAS | Shell`; shell logs go to `~/Library/Logs/Alas/shell.log` (5 MB × 3 rotation). In Settings → MCP & Diagnostics you can change the log level (DEBUG/INFO/WARNING/ERROR), reveal the shell log file, and inspect the latest failure snapshot (`state/last_failure.json`, including the last 2 KB of `bridge.log`).
 - No AVDs listed: confirm `~/.android/avd/*.ini` exists (or set `ANDROID_AVD_HOME`) and the Android SDK path is correct, then rescan from the Emulators page.
 - Port conflict: change the port in Settings → General (applies on next engine start), or quit whatever else occupies `22267`.
 

@@ -1,3 +1,4 @@
+import Darwin
 import XCTest
 @testable import AlasCore
 
@@ -6,6 +7,7 @@ private final class SupervisorFixture {
     let paths: AppPaths
     let port: Int
     let settings: AppSettings
+    let shellLog: ShellLog
     let supervisor: BridgeSupervisor
     let runtimeStore: RuntimeFileStore
 
@@ -14,6 +16,7 @@ private final class SupervisorFixture {
         paths: AppPaths,
         port: Int,
         settings: AppSettings,
+        shellLog: ShellLog,
         supervisor: BridgeSupervisor,
         runtimeStore: RuntimeFileStore
     ) {
@@ -21,6 +24,7 @@ private final class SupervisorFixture {
         self.paths = paths
         self.port = port
         self.settings = settings
+        self.shellLog = shellLog
         self.supervisor = supervisor
         self.runtimeStore = runtimeStore
     }
@@ -39,6 +43,7 @@ private final class SupervisorFixture {
         let port = try TestRuntime.freePort()
         var settings = AppSettings.defaults(profile: .dev)
         settings.port = port
+        let shellLog = ShellLog(fileURL: paths.shellLogFile, level: .debug, subsystem: nil)
         let runtimeStore = RuntimeFileStore(paths: paths)
         let supervisor = BridgeSupervisor(
             paths: paths,
@@ -47,13 +52,15 @@ private final class SupervisorFixture {
             readinessTimeout: readinessTimeout,
             readinessPollInterval: 0.05,
             stopGracePeriod: stopGracePeriod,
-            startTimeout: startTimeout
+            startTimeout: startTimeout,
+            shellLog: shellLog
         )
         return SupervisorFixture(
             workspace: workspace,
             paths: paths,
             port: port,
             settings: settings,
+            shellLog: shellLog,
             supervisor: supervisor,
             runtimeStore: runtimeStore
         )
@@ -293,5 +300,62 @@ final class BridgeSupervisorTests: XCTestCase {
             XCTAssertTrue(message.contains("venv python"), "message: \(message)")
         }
         XCTAssertFalse(fileExists(fixture.paths.runtimeFile))
+    }
+
+    func testShellLogRecordsStartReadyStopWithoutToken() async throws {
+        let fixture = try SupervisorFixture.make(label: "sup-log")
+        let supervisorForTeardown = fixture.supervisor
+        addTeardownBlock { await supervisorForTeardown.shutdown() }
+
+        let info = try await fixture.supervisor.start(settings: fixture.settings)
+        try await fixture.supervisor.stop()
+
+        let log = try readText(fixture.paths.shellLogFile)
+        XCTAssertTrue(log.contains("INFO  bridge  bridge spawned"), "log: \(log)")
+        XCTAssertTrue(log.contains("INFO  bridge  bridge ready"), "log: \(log)")
+        XCTAssertTrue(log.contains("bridge stop requested"), "log: \(log)")
+        XCTAssertTrue(log.contains("INFO  bridge  bridge stopped"), "log: \(log)")
+        XCTAssertTrue(log.contains("pid=\(info.pid)"), "log: \(log)")
+        XCTAssertFalse(log.contains(info.token), "token leaked into shell.log: \(log)")
+        XCTAssertFalse(log.contains("Bearer"), "authorization leaked into shell.log: \(log)")
+    }
+
+    func testUnexpectedExitAfterReadyIsLoggedAndClearsRuntime() async throws {
+        let fixture = try SupervisorFixture.make(label: "sup-exit")
+        let supervisorForTeardown = fixture.supervisor
+        addTeardownBlock { await supervisorForTeardown.shutdown() }
+
+        let info = try await fixture.supervisor.start(settings: fixture.settings)
+        XCTAssertEqual(kill(info.pid, SIGKILL), 0)
+
+        let logPath = fixture.paths.shellLogFile
+        let logged = await waitUntil(timeout: 5) {
+            (try? readText(logPath))?.contains("bridge exited unexpectedly") == true
+        }
+        XCTAssertTrue(logged, "log: \((try? readText(logPath)) ?? "<unreadable>")")
+        let log = try readText(logPath)
+        XCTAssertTrue(log.contains("ERROR  bridge  bridge exited unexpectedly"), "log: \(log)")
+        XCTAssertTrue(log.contains("exit_code=137"), "log: \(log)")
+        XCTAssertTrue(log.contains("signal=9"), "log: \(log)")
+        XCTAssertTrue(log.contains("port=\(fixture.port)"), "log: \(log)")
+        XCTAssertFalse(log.contains(info.token), "token leaked into shell.log: \(log)")
+
+        let removed = await waitUntil(timeout: 5) { !fileExists(fixture.paths.runtimeFile) }
+        XCTAssertTrue(removed, "runtime.json should be removed after unexpected exit")
+        let status = await fixture.supervisor.status()
+        XCTAssertEqual(status.state, .stopped)
+    }
+
+    func testStartFailureLogsSummary() async throws {
+        let fixture = try SupervisorFixture.make(label: "sup-start-log")
+        let supervisorForTeardown = fixture.supervisor
+        addTeardownBlock { await supervisorForTeardown.shutdown() }
+        try fixture.writeMode("exit_early")
+
+        _ = try? await fixture.supervisor.start(settings: fixture.settings)
+
+        let log = try readText(fixture.paths.shellLogFile)
+        XCTAssertTrue(log.contains("ERROR  bridge  bridge start failed"), "log: \(log)")
+        XCTAssertTrue(log.contains("exited before ready (exit_code=3)"), "log: \(log)")
     }
 }

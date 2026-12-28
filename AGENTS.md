@@ -47,3 +47,49 @@ scripts/migrate_from_legacy.sh --dry-run
 - **Localization is gated**: user-visible SwiftUI strings are keyed in
   `Sources/AlasApp/Localizable.xcstrings` (zh-Hans / zh-Hant / ja). When adding
   interface text, update the catalog and keep `scripts/check_localization.py` green.
+
+<!-- GOV:START -->
+> Governed with [repo-governance-kit](https://github.com/Acfufu/repo-governance-kit) (Apache-2.0) · upgrade via `bootstrap.mjs --upgrade`.
+
+## Pre-Change Mandatory Actions
+
+1. **Read before editing**: Always `read_file` [LESSONS.md](LESSONS.md) before modifying code or running acceptance checks (do not rely on memory). Also check [docs/DECISIONS.md](docs/DECISIONS.md) before changing architecture or UX.
+2. **Domain lookup table** (read the targeted reference before touching that domain):
+  - Source & architecture changes -> `LESSONS.md` + `docs/DECISIONS.md`
+  - Testing & anti-false-green checks -> `tests/` + `tools/gov/gov-ratchet.mjs`
+  - External runtime/dependency quirks -> `docs/FACTS.md`
+
+## Engineering Governance & Commands
+
+```bash
+# 1. Sub-second static, hygiene & governance gate
+node tools/gov/check-runner.mjs --fast
+
+# 2. Full offline test suite
+node tools/gov/check-runner.mjs
+
+# 3. Read-only retrospective digest (rework clusters, hotspots, Not-run audit, LESSONS promotion queue)
+node tools/gov/retro-digest.mjs
+
+# 4. Enable repository pre-commit hook (once per clone)
+git config core.hooksPath .githooks
+```
+
+## Verification & Anti-False-Green Discipline
+
+- **Symmetric `Ran:` / `Not run:` reporting**: Every task summary, commit modifying `Sources/, bridge/, patches/`, and PR must list both `Ran:` and `Not run:` (`None` if fully covered). Never report green checks while omitting untested surfaces.
+- **Red check for every `fix`**: Verify new or strengthened assertions fail precisely on the unfixed behavior (not due to syntax/skip errors) and sweep sibling entry points for the same bug class.
+- **Break check for high-risk `feat` guards**: When adding security/path filters, isolation/lifecycle locks, or cache-invalidation guards, temporarily break the guard branch to confirm assertions fail as intended.
+- **Dual-axis `LESSONS.md` funnel**: Track recurring failure modes as `Seen N× / Dd (YYYY-MM-DD, ...)` within the hard line cap; promote chronic (`D >= 3`) patterns here or into automated ratchet checks (`tools/gov/gov-ratchet.mjs`) and remove them from `LESSONS.md`.
+<!-- GOV:END -->
+
+## Governance upgrade
+
+Upgrades re-render the GOV block from CLI flags, so re-run with the pinned flags:
+
+```bash
+node <repo-governance-kit>/scripts/bootstrap.mjs --target . --upgrade \
+  --profile standard --lang en --stack swift \
+  --source-roots 'Sources/,bridge/,patches/' \
+  --generated-paths '.build/**,build/**,target/**,DerivedData/**'
+```

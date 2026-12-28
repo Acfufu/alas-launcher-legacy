@@ -15,7 +15,9 @@
 .codegraph
 .impeccable/
 .mem/
-docs/
+docs/*
+!docs/DECISIONS.md
+!docs/FACTS.md
 
 # Node
 node_modules/

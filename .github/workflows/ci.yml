@@ -139,6 +139,9 @@ jobs:
         with:
           node-version: 22
 
+      - name: Governance fast gate
+        run: node tools/gov/check-runner.mjs --fast
+
       - name: README links, anchors, and bilingual alignment
         run: python3 scripts/check_readmes.py
 

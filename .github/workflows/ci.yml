@@ -129,3 +129,18 @@ jobs:
 
       - name: Localization catalog gate
         run: python3 scripts/check_localization.py build/ci-derived
+
+  docs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: README links, anchors, and bilingual alignment
+        run: python3 scripts/check_readmes.py
+
+      - name: Spell check docs
+        run: npx --yes cspell@8 lint --no-progress README.md README_en.md AGENTS.md

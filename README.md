@@ -1,10 +1,16 @@
 **简体中文 | [English](README_en.md)**
 
-# ALAS Launcher — macOS 原生 Swift 启动器
+# ALAS Launcher — AzurLaneAutoScript 的 macOS 原生 Swift 启动器
 
-[AzurLaneAutoScript](https://github.com/LmeSzinc/AzurLaneAutoScript)（ALAS）的 macOS 原生启动器：用 SwiftUI + AppKit 界面替换 Tauri/WebView 壳，由 Swift 核心（`AlasCore`）和树外无头 Python 桥接（`bridge/alas_bridge/`）协作，自动完成「准备 Python 环境 → 同步上游仓库并应用最小补丁 → 启动本地桥接 → 提供原生控制界面」的整条链路。
+[![CI](https://github.com/Acfufu/alas-launcher/actions/workflows/ci.yml/badge.svg)](https://github.com/Acfufu/alas-launcher/actions/workflows/ci.yml) [![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE) [![macOS 26+](https://img.shields.io/badge/macOS-26%2B-lightgrey.svg)](#快速开始)
 
-> **迁移状态（2026-12-27）**：本仓库正在从旧 Tauri 2（Rust）跨平台壳迁移到纯 Swift 原生壳。当前主线是 `Sources/`、`bridge/`、`patches/` 与 `python-env/`；旧 Rust/Tauri 目录（`src/`、`ui/`、`assets/patches/`、`Cargo.toml` 等）及旧 CI 任务会在 7 天观察期内保留，观察期结束后归档移除。需要立即回退时见[回滚手册](#回滚手册)。
+![ALAS Launcher 概览主窗口：任务泳道、引擎状态与模拟器控制（SwiftUI 原生界面）](assets/readme/swift-overview-zh.webp)
+
+给在 macOS 26 上运行 ALAS 的人：原生 SwiftUI + AppKit 界面替代旧 Tauri/WebView 壳，自动完成「准备 Python 环境 → 同步上游并应用最小补丁 → 启动本地桥接 → 原生控制」整条链路，并提供菜单栏浮窗与模拟器舰队管理。本仓库是上游多平台启动器 [swordfeng/alas-launcher](https://github.com/swordfeng/alas-launcher) 的 macOS 原生重写（GPLv3 衍生）：所有上游改动收敛在 `patches/`（最小补丁队列），同步失败可原子回滚。当前仅支持 macOS 26+（已在 Apple Silicon / macOS 27.3 验证），不提供预编译包，需 Xcode 与 uv 本机构建。
+
+<p align="center"><img src="assets/readme/swift-tray-zh.webp" width="56%" alt="菜单栏浮窗：ALAS 调度器状态、任务列表与启停开关"></p>
+
+`scripts/build_install_mac.sh --release` 构建并安装 `/Applications/Alas.app`（详见[快速开始](#快速开始)）。
 
 ## 特性
 
@@ -14,15 +20,6 @@
 - **模拟器舰队管理**：扫描 AVD、查看/启停模拟器（窗口 / 无头、可选快捷模式切换）、固定 MoltenVK ICD、检测 MaaEnd 互斥；可选自愈档位（崩溃自动重启、300 秒内连续崩溃熔断）。
 - **通知、MCP 与 OCR**：本地系统通知 + OnePush 中继；本地 stdio MCP Server（8 个工具）；OCR 后端可选 CPU（默认）或 ANE/CoreML。
 - **运维与诊断**：日志终端与按天/容量清理策略、多实例配置管理、更新与回滚状态展示、诊断信息页。
-
-## 它怎么工作
-
-1. **准备**：首次启动时在 `~/Library/Application Support/Alas/` 下创建 `venv/`、`upstream/`、`config/`、`models/`、`state/` 与 `runtime/`；由 `uv sync --frozen` 安装锁定依赖。
-2. **同步**：拉取 `LmeSzinc/AzurLaneAutoScript` 的 `master`，在干净上游上依次 `git apply --3way` 应用 `patches/manifest.json` 列出的补丁；失败则回滚到 `last_good_sha` 与 `state/last_good_patch_bundle/`。
-3. **启动桥接**：以 `runtime/` 为工作目录启动 `python -m alas_bridge`，只监听 `127.0.0.1`，bearer token 写入 `state/runtime.json`。
-4. **交互**：Swift 端通过本地 HTTP + SSE 读取/控制 ALAS 与模拟器；配置、日志、实例与更新均由原生界面驱动。
-
-`.app` 内的桥接、补丁和依赖清单随构建固定；配置、模型、日志、venv 与上游克隆全部放在可变的用户目录，重签/重装不会重置通知授权等系统权限。
 
 ## 快速开始
 
@@ -51,6 +48,15 @@ scripts/migrate_from_legacy.sh            # 只读拷贝配置、模型与设置
 ```
 
 迁移只读取旧 `/Applications/AzurLaneAutoScript.app` 与旧设置文件，不修改旧应用；目标文件已存在时默认跳过，`--force` 才覆盖。新旧应用默认都使用 `22267` 端口，请勿同时运行。
+
+## 它怎么工作
+
+1. **准备**：首次启动时在 `~/Library/Application Support/Alas/` 下创建 `venv/`、`upstream/`、`config/`、`models/`、`state/` 与 `runtime/`；由 `uv sync --frozen` 安装锁定依赖。
+2. **同步**：拉取 `LmeSzinc/AzurLaneAutoScript` 的 `master`，在干净上游上依次 `git apply --3way` 应用 `patches/manifest.json` 列出的补丁；失败则回滚到 `last_good_sha` 与 `state/last_good_patch_bundle/`。
+3. **启动桥接**：以 `runtime/` 为工作目录启动 `python -m alas_bridge`，只监听 `127.0.0.1`，bearer token 写入 `state/runtime.json`。
+4. **交互**：Swift 端通过本地 HTTP + SSE 读取/控制 ALAS 与模拟器；配置、日志、实例与更新均由原生界面驱动。
+
+`.app` 内的桥接、补丁和依赖清单随构建固定；配置、模型、日志、venv 与上游克隆全部放在可变的用户目录，重签/重装不会重置通知授权等系统权限。
 
 ## 架构与目录
 
@@ -83,6 +89,26 @@ scripts/                  build_install_mac.sh、migrate_from_legacy.sh、
 | `~/Library/Application Support/Alas/runtime/` | 桥接工作目录投影（config/logs/upstream 符号链接） |
 | `~/Library/Logs/Alas/` | 日期日志 `YYYY-MM-DD_<instance>.txt`、`error/<ts>/` 与 `bridge.log` |
 
+## 常见问题
+
+### 它和上游 swordfeng/alas-launcher、官方 ALAS 有什么区别？
+官方 ALAS（LmeSzinc/AzurLaneAutoScript）需要自己准备 Python 环境；上游 [swordfeng/alas-launcher](https://github.com/swordfeng/alas-launcher) 是基于 Tauri 2 的跨平台壳（Windows / macOS / Linux）。本仓库是面向 macOS 26 的原生 Swift 重写：SwiftUI + AppKit 界面、受管 `uv` venv、最小补丁队列（`patches/`）+ 原子回滚、菜单栏浮窗与模拟器舰队管理，不再支持 Windows / Linux（见[限制与故障排查](#限制与故障排查)）。
+
+### 支持 Intel Mac 或较旧的 macOS 吗？
+仅支持 macOS 26 及以上，目前只在 Apple Silicon / macOS 27.3 上验证；不提供预编译包，需要用 Xcode 与 uv 本机构建。旧系统请用上游 swordfeng/alas-launcher 或官方 ALAS。
+
+### 需要 Docker 吗？
+不需要。首次启动用 `uv` 在用户数据目录创建 venv，并按 `python-env/uv.lock` 安装锁定依赖，不依赖 Docker 或系统 Python。
+
+### 会改动我现有的 /Applications/AzurLaneAutoScript.app 或旧配置吗？
+不会。构建脚本与迁移工具对旧应用只读，不会触碰 `/Applications/AzurLaneAutoScript.app`；迁移用 `scripts/migrate_from_legacy.sh`（默认跳过已存在的目标文件）。新旧应用默认都用 `22267` 端口，请勿同时运行。
+
+### 首次启动会下载什么、要多久？
+会克隆 `LmeSzinc/AzurLaneAutoScript` 上游仓库并用 `uv sync --frozen` 安装 Python 依赖，可能耗时数分钟；OCR 权重（ONNX/ANE）不随仓库分发，放在数据目录 `models/`。就绪后桥接监听 `127.0.0.1:22267`。
+
+### 怎么退回旧版？同步或补丁失败怎么办？
+退出 `Alas.app` 后直接启动 `/Applications/AzurLaneAutoScript.app` 即可回退（两者默认共用 `22267` 端口）。上游同步或打补丁失败会自动原子回滚到 `last_good_sha` 与补丁快照，详见[回滚手册](#回滚手册)。
+
 ## 开发与测试
 
 ```bash
@@ -97,7 +123,7 @@ scripts/verify_patches.sh                 # 在干净上游上验证补丁可应
 bash scripts/phase0_gate.sh               # Phase 0 全量门禁（克隆上游 + 补丁 + 冒烟 + bridge 测试）
 ```
 
-CI（`.github/workflows/ci.yml`）在 push / PR 上运行 `bridge-and-patches`（ruff / pyright / pytest / manifest 校验）与 `swift-macos`（`swift test` + `xcodegen`/`xcodebuild`）；观察期内仍保留旧 Rust `test` 任务。`.github/workflows/upstream-canary.yml` 每日 03:00 UTC 用最新上游验证补丁与关键导入，失败时维护单条 `upstream-canary` Issue，恢复后自动关闭。
+CI（`.github/workflows/ci.yml`）在 push / PR 上运行 `bridge-and-patches`（ruff / pyright / pytest / manifest 校验）、`swift-macos`（`swift test` + `xcodegen`/`xcodebuild`）与 `docs`（`scripts/check_readmes.py` + cspell 校验双语 README 与 `AGENTS.md`）；观察期内仍保留旧 Rust `test` 任务。`.github/workflows/upstream-canary.yml` 每日 03:00 UTC 用最新上游验证补丁与关键导入，失败时维护单条 `upstream-canary` Issue，恢复后自动关闭。
 
 ## 补丁维护
 
@@ -112,6 +138,10 @@ CI（`.github/workflows/ci.yml`）在 push / PR 上运行 `bridge-and-patches`�
 本地 stdio MCP Server 位于 `/Applications/Alas.app/Contents/Resources/mcp/mcp_server.py`（无第三方依赖，Python 3.11+）。在「设置 → MCP 与诊断」可复制客户端 JSON 配置；服务端从 `state/runtime.json` 读取端口与 bearer token，调用本机 `127.0.0.1/api/v1`。提供工具：`alas_health`、`alas_instances`、`alas_scheduler_status`、`alas_scheduler_start`、`alas_scheduler_stop`、`alas_notify`、`alas_logs`、`alas_schema`。
 
 ## 回滚手册
+
+### 迁移状态（2026-12-27）
+
+本仓库正在从旧 Tauri 2（Rust）跨平台壳迁移到纯 Swift 原生壳。当前主线是 `Sources/`、`bridge/`、`patches/` 与 `python-env/`；旧 Rust/Tauri 目录（`src/`、`ui/`、`assets/patches/`、`Cargo.toml` 等）及旧 CI 任务会在 7 天观察期内保留，观察期结束后归档移除。
 
 ### 1. 日常使用回退到旧版（观察期内）
 

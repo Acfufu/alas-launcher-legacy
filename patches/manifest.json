@@ -127,6 +127,19 @@
       "hotfix_refs": [
         "H10"
       ]
+    },
+    {
+      "id": "018",
+      "file": "018-stage-match-channel-align.patch",
+      "summary": "Fix engine crash in Template.match_multi when a colour template is matched against a grayscale image: OpenCV matchTemplate asserts type == _templ.type() and aborts the process (exit 1), which killed the scheduler while farming the event_20261216_cn SP campaign (colour GIF stage-entrance templates vs _stage_image_gray). Align channels at both matchTemplate call sites by grayscaling the mismatched side, preserving colour-vs-colour and gray-vs-gray matching. Local hotfix authored against upstream_base; awaiting upstream merge.",
+      "source_commit": [
+        "c2905a574e1be21d385e7d92aed2fc98d7dbb3b2"
+      ],
+      "upstream_status": "hotfix-pending-upstream",
+      "assets_overlay": [],
+      "hotfix_refs": [
+        "H11"
+      ]
     }
   ]
 }

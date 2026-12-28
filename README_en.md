@@ -10,7 +10,7 @@ A native macOS launcher for [AzurLaneAutoScript](https://github.com/LmeSzinc/Azu
 
 - **Native UI**: SwiftUI + AppKit main window, dedicated settings window, and a `MenuBarExtra` popover. Hiding the main window switches the app to a menu-bar-only process (Dock icon hidden); `ProcessInfo` activity suppresses App Nap while the bridge or scheduler is active.
 - **Managed runtime**: the `.app` bundle is read-only. At first launch the app creates a `uv`-managed venv from `python-env/uv.lock`, clones `LmeSzinc/master`, applies the patch queue, and projects a `runtime/` directory of symlinks for ALAS. Updates run from inside the app.
-- **Minimal patch queue with atomic rollback**: every upstream change lives in `patches/` (8 patches at the moment). A failed sync rolls back to the last good commit and patch bundle snapshot.
+- **Minimal patch queue with atomic rollback**: every upstream change lives in `patches/` (9 patches at the moment). A failed sync rolls back to the last good commit and patch bundle snapshot.
 - **Emulator fleet control**: scans AVDs, starts/stops them (windowed or headless, optional quick switch), pins the MoltenVK ICD, detects the MaaEnd mutex, and offers an optional self-heal tier (auto-revive crashes, halt on crash loops within 300 seconds).
 - **Notifications, MCP, and OCR**: local system notifications plus OnePush relay; a local stdio MCP server (8 tools); OCR backend selectable between CPU (default) and ANE/CoreML.
 - **Operations and diagnostics**: log terminal with day/size retention, multi-instance configuration, update and rollback status, and a diagnostics page.

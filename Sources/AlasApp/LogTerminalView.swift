@@ -14,6 +14,7 @@ struct LogTerminalView: View {
     @FocusState private var searchFocused: Bool
 
     var body: some View {
+        @Bindable var model = model
         VStack(spacing: 0) {
             toolbar
             Divider()
@@ -34,6 +35,9 @@ struct LogTerminalView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             Divider()
             statusBar
+        }
+        .sheet(item: $model.errorScreenshotPreview) { preview in
+            ErrorScreenshotSheet(preview: preview)
         }
         .background(Color(nsColor: .textBackgroundColor))
         .onChange(of: searchQuery) { _, _ in
@@ -201,7 +205,7 @@ struct LogTerminalView: View {
                     .foregroundStyle(.orange)
             }
             Spacer()
-            Text("Click a log/error/<ts> path to reveal it in Finder")
+            Text("Click a log/error/<ts> path to preview screenshots")
                 .foregroundStyle(.tertiary)
         }
         .font(.caption)

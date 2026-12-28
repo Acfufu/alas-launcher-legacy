@@ -108,10 +108,13 @@ extension AppModel {
         fleetEventTask = nil
         fleetRefreshTask?.cancel()
         fleetRefreshTask = nil
+        screenCaptureTask?.cancel()
+        screenCaptureTask = nil
         phase2Started = false
         Task { [weak self] in
             await self?.emulatorFleet.stopSelfHeal()
             await self?.logRetention.stop()
+            await self?.screenCapture.stop()
         }
     }
 
@@ -123,6 +126,16 @@ extension AppModel {
             for await snapshot in stream {
                 if Task.isCancelled { break }
                 self.fleetSnapshot = snapshot
+                await self.reconcileScreenPreview(with: snapshot)
+            }
+        }
+        screenCaptureTask?.cancel()
+        screenCaptureTask = Task { [weak self] in
+            guard let self else { return }
+            let stream = await self.screenCapture.stateUpdates()
+            for await state in stream {
+                if Task.isCancelled { break }
+                self.screenCaptureState = state
             }
         }
         fleetEventTask?.cancel()
@@ -155,6 +168,7 @@ extension AppModel {
     func refreshFleet() async {
         let snapshot = await emulatorFleet.refresh()
         fleetSnapshot = snapshot
+        await reconcileScreenPreview(with: snapshot)
     }
 
     /// Start or stop the self-heal poller strictly according to the persisted
@@ -192,6 +206,7 @@ extension AppModel {
         defer { fleetActionInFlight = nil }
         do {
             try await emulatorFleet.stop(avd: avd)
+            await screenCapture.invalidate(avd: avd)
         } catch {
             fleetActionError = String(localized: LocalizedStringResource("Stop \(avd) failed: \(Self.describe(error))",
                 locale: appLocale
@@ -205,6 +220,9 @@ extension AppModel {
         fleetActionInFlight = avd
         fleetActionError = nil
         defer { fleetActionInFlight = nil }
+        // The AVD stops and relaunches during a switch; the preview would only
+        // show stale frames in between, so clear it upfront.
+        await screenCapture.invalidate(avd: avd)
         do {
             try await emulatorFleet.switchMode(avd: avd, to: targetHeadless)
         } catch {
@@ -221,10 +239,47 @@ extension AppModel {
 
     private func handleFleetEvent(_ event: EmuEvent) async {
         lastFleetEvent = event
+        switch event.incident {
+        case .died, .crashHalt:
+            await screenCapture.invalidate(avd: event.avd)
+        case .crashRevived, .stuck:
+            break
+        }
         let intents = await notificationHub.handleEmulatorEvent(event, settings: settings)
         if !intents.isEmpty {
             await relayIfEnabled(intents)
         }
+    }
+
+    // MARK: P2 Screen preview
+
+    /// Toggles the inline live preview for one AVD card. Clicking another card
+    /// switches the preview; the fleet permit is never touched.
+    func toggleScreenPreview(for avd: AvdStatus) async {
+        if screenCaptureState.avd == avd.name {
+            await screenCapture.stop()
+        } else if avd.running {
+            await screenCapture.start(avd: avd.name, serial: avd.serial)
+        }
+    }
+
+    /// Stops and clears the preview (leaving the Emulators page, hiding or
+    /// minimizing the window, shutdown).
+    func stopScreenPreview() {
+        guard screenCaptureState.isActive else { return }
+        Task { await screenCapture.stop() }
+    }
+
+    /// Keeps the preview honest against fleet snapshots: clears it when the
+    /// AVD stopped, restarts on a serial change, waits while serial unknown.
+    private func reconcileScreenPreview(with snapshot: FleetSnapshot) async {
+        guard let active = screenCaptureState.avd else { return }
+        let avd = snapshot.avds.first { $0.name == active }
+        await screenCapture.reconcile(
+            avd: active,
+            running: avd?.running ?? false,
+            serial: avd?.serial
+        )
     }
 
     // MARK: P2-2 Log retention
@@ -542,6 +597,9 @@ extension AppModel {
     }
 
     func navigate(to target: NotificationViewTarget) {
+        if selectedSection == .emulators, target != .emulators {
+            stopScreenPreview()
+        }
         switch target {
         case .overview:
             selectedSection = .overview

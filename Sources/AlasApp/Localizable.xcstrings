@@ -287,6 +287,28 @@
         }
       }
     },
+    "1 fps · read-only": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "1 fps · 読み取り専用"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 fps · 只读"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "1 fps · 唯讀"
+          }
+        }
+      }
+    },
     "<Resources/mcp/mcp_server.py missing from bundle>": {
       "localizations": {
         "ja": {
@@ -1299,6 +1321,94 @@
         }
       }
     },
+    "Capture failed": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "キャプチャに失敗しました"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "截屏失败"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "截圖失敗"
+          }
+        }
+      }
+    },
+    "Capture returned an invalid image": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "キャプチャが無効な画像を返しました"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "截屏返回了无效图像"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "截圖返回了無效圖像"
+          }
+        }
+      }
+    },
+    "Capture returned no image": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "キャプチャが画像を返しませんでした"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "截屏未返回图像"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "截圖未返回圖像"
+          }
+        }
+      }
+    },
+    "Capture timed out": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "キャプチャがタイムアウトしました"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "截屏超时"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "截圖逾時"
+          }
+        }
+      }
+    },
     "Changes apply immediately: the fleet reads the live settings store. MoltenVK ICD pinning and the MaaEnd mutex are always enforced.": {
       "localizations": {
         "ja": {
@@ -1497,24 +1607,46 @@
         }
       }
     },
-    "Click a log/error/<ts> path to reveal it in Finder": {
+    "Click a log/error/<ts> path to preview screenshots": {
       "localizations": {
         "ja": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "`log/error/<ts>` のパスをクリックすると Finder で表示します"
+            "value": "`log/error/<ts>` のパスをクリックするとスクリーンショットをプレビューします"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "点击 `log/error/<ts>` 路径可在访达中显示"
+            "value": "点击 `log/error/<ts>` 路径可预览截图"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "點擊 `log/error/<ts>` 路徑可在 Finder 中顯示"
+            "value": "點擊 `log/error/<ts>` 路徑可預覽截圖"
+          }
+        }
+      }
+    },
+    "Close": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "閉じる"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "关闭"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "關閉"
           }
         }
       }
@@ -3345,6 +3477,50 @@
         }
       }
     },
+    "Hide Preview": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "プレビューを隠す"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "隐藏预览"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "隱藏預覽"
+          }
+        }
+      }
+    },
+    "Hide live screen preview": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ライブ画面プレビューを隠す"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "隐藏实时画面预览"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "隱藏即時畫面預覽"
+          }
+        }
+      }
+    },
     "Hide window to menu bar": {
       "localizations": {
         "ja": {
@@ -3913,6 +4089,28 @@
           "stringUnit": {
             "state": "needs_review",
             "value": "上次更新結果：%@"
+          }
+        }
+      }
+    },
+    "Last frame %@": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "最後のフレーム %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上一帧 %@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "上一幀 %@"
           }
         }
       }
@@ -4925,6 +5123,28 @@
           "stringUnit": {
             "state": "needs_review",
             "value": "下一個符合項"
+          }
+        }
+      }
+    },
+    "Next screenshot": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "次のスクリーンショット"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "下一张截图"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "下一張截圖"
           }
         }
       }
@@ -6029,6 +6249,28 @@
         }
       }
     },
+    "Preview": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "プレビュー"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "预览"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "預覽"
+          }
+        }
+      }
+    },
     "Previous match": {
       "localizations": {
         "ja": {
@@ -6047,6 +6289,28 @@
           "stringUnit": {
             "state": "needs_review",
             "value": "上一個符合項"
+          }
+        }
+      }
+    },
+    "Previous screenshot": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "前のスクリーンショット"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上一张截图"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "上一張截圖"
           }
         }
       }
@@ -7063,6 +7327,28 @@
         }
       }
     },
+    "Reveal in Finder": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Finder で表示"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在访达中显示"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "在 Finder 中顯示"
+          }
+        }
+      }
+    },
     "Revert": {
       "localizations": {
         "ja": {
@@ -7547,6 +7833,50 @@
         }
       }
     },
+    "Screenshot": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "スクリーンショット"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "截图"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "截圖"
+          }
+        }
+      }
+    },
+    "Screenshot preview": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "スクリーンショットプレビュー"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "截图预览"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "截圖預覽"
+          }
+        }
+      }
+    },
     "Search logs (⌘F)": {
       "localizations": {
         "ja": {
@@ -7965,6 +8295,28 @@
         }
       }
     },
+    "Show live screen preview (1 fps, read-only)": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ライブ画面プレビューを表示（1 fps・読み取り専用）"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "显示实时画面预览（1 fps，只读）"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "顯示即時畫面預覽（1 fps，唯讀）"
+          }
+        }
+      }
+    },
     "Simplified Chinese (zh-CN)": {
       "localizations": {
         "ja": {
@@ -8049,6 +8401,28 @@
           "stringUnit": {
             "state": "needs_review",
             "value": "穩定路徑說明：伺服器位於已安裝的應用程式包內（開發版：/Applications/AlasDev.app/Contents/Resources/mcp/mcp_server.py，正式版：/Applications/Alas.app/Contents/Resources/mcp/mcp_server.py），執行階段檔案位於執行檔案的 Application Support 狀態目錄中。兩條路徑在重新建置後保持穩定，且 mcp_server.py 每次呼叫都會重新讀取 runtime.json，因此輪換連接埠/權杖無需修改用戶端。"
+          }
+        }
+      }
+    },
+    "Stale": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "更新なし"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已过期"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "已過期"
           }
         }
       }
@@ -9329,6 +9703,28 @@
         }
       }
     },
+    "Updated %@": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "更新: %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "更新于 %@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "更新於 %@"
+          }
+        }
+      }
+    },
     "Updates": {
       "localizations": {
         "ja": {
@@ -9721,6 +10117,50 @@
           "stringUnit": {
             "state": "needs_review",
             "value": "等待中"
+          }
+        }
+      }
+    },
+    "Waiting for adb serial…": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "adb シリアルを待機中…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "等待 adb 序列号…"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "等待 adb 序列號…"
+          }
+        }
+      }
+    },
+    "Waiting for first frame…": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "最初のフレームを待機中…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "等待第一帧…"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "等待第一幀…"
           }
         }
       }

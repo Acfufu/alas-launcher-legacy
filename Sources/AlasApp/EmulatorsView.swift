@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 import AlasCore
 
 struct EmulatorsView: View {
@@ -33,6 +34,9 @@ struct EmulatorsView: View {
             if model.selfHealActive != (tier == .selfheal) {
                 await model.syncSelfHealWithTier()
             }
+        }
+        .onDisappear {
+            model.stopScreenPreview()
         }
     }
 
@@ -291,16 +295,150 @@ struct EmulatorsView: View {
                     .help(switchHelp(avd, locale: locale))
                 }
 
+                Button {
+                    Task { await model.toggleScreenPreview(for: avd) }
+                } label: {
+                    Label {
+                        Text(isPreviewing(avd)
+                            ? String(localized: LocalizedStringResource("Hide Preview", locale: locale))
+                            : String(localized: LocalizedStringResource("Preview", locale: locale)))
+                    } icon: {
+                        Image(systemName: "play.rectangle")
+                    }
+                }
+                .buttonStyle(.glass)
+                .disabled(!avd.running)
+                .help(previewHelp(isPreviewing: isPreviewing(avd)))
+
                 Spacer(minLength: 0)
 
                 if model.fleetActionInFlight == avd.name {
                     ProgressView().controlSize(.small)
                 }
             }
+
+            if isPreviewing(avd) {
+                previewPanel
+            }
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .glassEffect(.regular, in: .rect(cornerRadius: 18))
+    }
+
+    // MARK: Screen preview
+
+    private static let previewTimeFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "HH:mm:ss"
+        return formatter
+    }()
+
+    private func isPreviewing(_ avd: AvdStatus) -> Bool {
+        model.screenCaptureState.avd == avd.name
+    }
+
+    private func previewHelp(isPreviewing: Bool) -> String {
+        if isPreviewing {
+            return String(localized: LocalizedStringResource("Hide live screen preview", locale: locale))
+        }
+        return String(localized: LocalizedStringResource("Show live screen preview (1 fps, read-only)", locale: locale))
+    }
+
+    private var previewPanel: some View {
+        let state = model.screenCaptureState
+        return VStack(alignment: .leading, spacing: 8) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(Color.black)
+                if let frame = state.frame, let image = NSImage(data: frame) {
+                    Image(nsImage: image)
+                        .resizable()
+                        .interpolation(.high)
+                        .aspectRatio(contentMode: .fit)
+                        .frame(maxWidth: .infinity, maxHeight: 220)
+                        .accessibilityLabel(Text("Screenshot"))
+                } else {
+                    ProgressView()
+                        .controlSize(.small)
+                        .colorScheme(.dark)
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: 220)
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+
+            previewFooter(state)
+        }
+    }
+
+    @ViewBuilder
+    private func previewFooter(_ state: ScreenCaptureState) -> some View {
+        HStack(spacing: 8) {
+            if state.isStale, let error = state.error {
+                Text("Stale")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.orange)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Color.orange.opacity(0.15), in: Capsule())
+                if let last = state.lastFrameAt {
+                    Text(Self.lastFrameText(last, locale: locale))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Text(captureFailureText(error))
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+            } else if let error = state.error {
+                Text(captureFailureText(error))
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+            } else if let last = state.lastFrameAt {
+                Text(Self.updatedText(last, locale: locale))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else if state.serial == nil {
+                Text("Waiting for adb serial…")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else {
+                Text("Waiting for first frame…")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 0)
+            Text("1 fps · read-only")
+                .font(.caption2)
+                .foregroundStyle(.tertiary)
+        }
+    }
+
+    private func captureFailureText(_ failure: ScreenCaptureFailure) -> String {
+        switch failure {
+        case .timedOut:
+            return String(localized: LocalizedStringResource("Capture timed out", locale: locale))
+        case .emptyImage:
+            return String(localized: LocalizedStringResource("Capture returned no image", locale: locale))
+        case .invalidImage:
+            return String(localized: LocalizedStringResource("Capture returned an invalid image", locale: locale))
+        case .launchFailed, .commandFailed:
+            return String(localized: LocalizedStringResource("Capture failed", locale: locale))
+        }
+    }
+
+    private static func updatedText(_ date: Date, locale: Locale) -> String {
+        String(
+            format: String(localized: LocalizedStringResource("Updated %@", locale: locale)),
+            previewTimeFormatter.string(from: date)
+        )
+    }
+
+    private static func lastFrameText(_ date: Date, locale: Locale) -> String {
+        String(
+            format: String(localized: LocalizedStringResource("Last frame %@", locale: locale)),
+            previewTimeFormatter.string(from: date)
+        )
     }
 
     private func statusField(_ title: LocalizedStringKey, _ value: String, truncate: Bool = false) -> some View {

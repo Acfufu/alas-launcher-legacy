@@ -44,7 +44,12 @@ struct MainWindowView: View {
         Binding(
             get: { model.selectedSection },
             set: { newValue in
-                if let newValue { model.selectedSection = newValue }
+                if let newValue {
+                    if model.selectedSection == .emulators, newValue != .emulators {
+                        model.stopScreenPreview()
+                    }
+                    model.selectedSection = newValue
+                }
             }
         )
     }
@@ -250,6 +255,10 @@ final class MainWindowDelegate: NSObject, NSWindowDelegate {
 
     func windowDidDeminiaturize(_ notification: Notification) {
         model?.windowVisibilityChanged(true)
+    }
+
+    func windowDidMiniaturize(_ notification: Notification) {
+        model?.windowVisibilityChanged(false)
     }
 }
 

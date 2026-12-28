@@ -205,18 +205,22 @@ final class AppModel {
     @ObservationIgnored let settingsBox: LiveSettingsBox
     @ObservationIgnored let relayRouter: RelayRouter
     @ObservationIgnored let emulatorFleet: EmulatorFleet
+    @ObservationIgnored let screenCapture: EmulatorScreenCapture
     @ObservationIgnored let logRetention: LogRetentionService
     @ObservationIgnored let notificationPresenter: SystemNotificationPresenter
     @ObservationIgnored let notificationHub: NotificationHub
     @ObservationIgnored var fleetStateTask: Task<Void, Never>?
     @ObservationIgnored var fleetEventTask: Task<Void, Never>?
     @ObservationIgnored var fleetRefreshTask: Task<Void, Never>?
+    @ObservationIgnored var screenCaptureTask: Task<Void, Never>?
     @ObservationIgnored var phase2Started = false
     var fleetSnapshot: FleetSnapshot?
     var fleetActionError: String?
     var fleetActionInFlight: String?
     var selfHealActive = false
     var lastFleetEvent: EmuEvent?
+    var screenCaptureState: ScreenCaptureState = .idle
+    var errorScreenshotPreview: ErrorScreenshotPreview?
     var logRetentionLastReport: LogCleanupReport?
     var logRetentionLastPreservedCount: Int?
     var logRetentionBusy = false
@@ -261,11 +265,13 @@ final class AppModel {
         self.settingsBox = box
         let relay = RelayRouter(locale: initialLocale)
         self.relayRouter = relay
+        let emulatorEnvironment = EmulatorEnvironment.detect()
         self.emulatorFleet = EmulatorFleet(
-            environment: .detect(),
+            environment: emulatorEnvironment,
             paths: paths,
             settingsProvider: { box.get() }
         )
+        self.screenCapture = EmulatorScreenCapture(environment: emulatorEnvironment)
         self.logRetention = LogRetentionService(
             paths: paths,
             settingsProvider: { box.get() }
@@ -457,6 +463,9 @@ final class AppModel {
 
     func windowVisibilityChanged(_ visible: Bool) {
         activationPolicy.windowVisibilityChanged(visible)
+        if !visible {
+            stopScreenPreview()
+        }
     }
 
     func showMainWindowRequested() {
@@ -1178,8 +1187,13 @@ final class AppModel {
         }
         let files = LogPathResolver.contents(of: directory)
         let imageExtensions: Set<String> = ["png", "jpg", "jpeg"]
-        if let image = files.first(where: { imageExtensions.contains($0.pathExtension.lowercased()) }) ?? files.first {
-            NSWorkspace.shared.activateFileViewerSelecting([image])
+        let images = files.filter { imageExtensions.contains($0.pathExtension.lowercased()) }
+        if !images.isEmpty {
+            errorScreenshotPreview = ErrorScreenshotPreview(directory: directory, images: images)
+            return
+        }
+        if let file = files.first {
+            NSWorkspace.shared.activateFileViewerSelecting([file])
         } else {
             NSWorkspace.shared.open(directory)
         }

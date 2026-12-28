@@ -815,6 +815,28 @@
         }
       }
     },
+    "Automatically update upstream at launch": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "起動時にアップストリームを自動更新"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "启动时自动更新上游"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "啟動時自動更新上游"
+          }
+        }
+      }
+    },
     "Background": {
       "localizations": {
         "ja": {
@@ -6293,28 +6315,6 @@
         }
       }
     },
-    "Preferences…": {
-      "localizations": {
-        "ja": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "環境設定…"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "偏好设置…"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "偏好設定…"
-          }
-        }
-      }
-    },
     "Preparing data directories": {
       "localizations": {
         "ja": {
@@ -8361,6 +8361,28 @@
         }
       }
     },
+    "Settings…": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "設定…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "设置…"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "設定…"
+          }
+        }
+      }
+    },
     "Shell": {
       "localizations": {
         "ja": {
@@ -10403,6 +10425,28 @@
           "stringUnit": {
             "state": "needs_review",
             "value": "關閉時，引擎會保持停止，直到你按下「啟動引擎」。"
+          }
+        }
+      }
+    },
+    "When off, upstream is only synced if the local tree is missing.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "オフの場合、ローカルのアップストリームがない場合のみ同期します。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "关闭时仅在缺少本地上游时才会同步。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "關閉時僅在缺少本地上游時才會同步。"
           }
         }
       }

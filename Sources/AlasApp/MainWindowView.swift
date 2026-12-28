@@ -74,6 +74,15 @@ struct MainWindowView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(Color(nsColor: .windowBackgroundColor))
         }
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                SettingsLink {
+                    Image(systemName: "gearshape")
+                }
+                .accessibilityLabel("Settings")
+                .help("Settings")
+            }
+        }
         .safeAreaInset(edge: .top, spacing: 0) {
             offlineBanner
         }

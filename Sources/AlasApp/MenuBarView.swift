@@ -329,7 +329,7 @@ struct MenuBarView: View {
                 openSettings()
             } label: {
                 HStack {
-                    Label("Preferences…", systemImage: "gearshape")
+                    Label("Settings…", systemImage: "gearshape")
                     Spacer()
                     Text(verbatim: "⌘,")
                         .foregroundStyle(.secondary)

@@ -61,6 +61,15 @@ struct SettingsView: View {
                 Text("When off, the engine stays stopped until you press Start Engine.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                Toggle("Automatically update upstream at launch", isOn: Binding(
+                    get: { model.settings.autoUpdateUpstream },
+                    set: { newValue in
+                        model.updateSettings { $0.autoUpdateUpstream = newValue }
+                    }
+                ))
+                Text("When off, upstream is only synced if the local tree is missing.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
 
             Section("Background") {

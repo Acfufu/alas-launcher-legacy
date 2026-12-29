@@ -2,6 +2,8 @@
 
 流程铁律：**我起草 → 用户过目 → 说发才发**。本目录三份草稿均未发送。
 
+> 2026-12-29：draft-3 已按当日复发（emulator 37.3.10 / MaaFramework 6.0.0-beta.3，打开 MaaEnd 连接运行时 Azurelane 即触发 vid 探测崩溃）更新证据，仍未发送。
+
 | 草稿 | 目标仓库/入口 | 提交方式 | 用户动作 |
 | --- | --- | --- | --- |
 | [draft-1-gfxstream-device-lost.md](draft-1-gfxstream-device-lost.md) | github.com/google/gfxstream（issue） | `gh` 已登录 Acfufu，说发即发 | 过目 + 点头 |

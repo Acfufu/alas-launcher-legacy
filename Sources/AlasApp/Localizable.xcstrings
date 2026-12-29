@@ -243,28 +243,6 @@
         }
       }
     },
-    "+ %lld more…": {
-      "localizations": {
-        "ja": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "他 %lld 件…"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "还有 %lld 个…"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "還有 %lld 個…"
-          }
-        }
-      }
-    },
     "0 disables that dimension. Budgets persist immediately and apply to the next pass and to Clean Now.": {
       "localizations": {
         "ja": {

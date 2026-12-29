@@ -430,7 +430,7 @@ struct OverviewView: View {
                 emptyText: "No waiting tasks"
             )
         }
-        .frame(height: 340)
+        .frame(height: 370)
     }
 
     private func taskColumn(

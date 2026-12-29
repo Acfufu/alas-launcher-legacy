@@ -222,7 +222,7 @@ struct MenuBarView: View {
                         }
                     }
                     if pending.count > 4 {
-                        Text("+ \(pending.count - 4) more…")
+                        Text("Show \(pending.count - 4) more")
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                     }
